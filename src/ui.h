@@ -1,0 +1,41 @@
+#pragma once
+// Immediate-mode UI "chrome" for Not Enough Balls: the main menu + confirm modal, the Game Over
+// screen, the in-game HUD buttons, and the Customization/Settings placeholders. Each per-screen
+// function draws AND handles its own input, self-guarding on app.screen. This is the only module
+// besides main.cpp / renderer.cpp that includes raylib.
+#include <raylib.h>
+#include "app.h"   // App, Config, Layout
+
+// Game textures, loaded by main() after InitWindow (the UI is their only user, so they live here).
+struct Assets {
+    Texture2D sprint{}; // assets/sprint.png
+    Texture2D fast{};   // assets/fast_forward.png
+    Texture2D back{};   // assets/back.png
+    Texture2D title{};  // assets/title.png
+};
+
+// Background palette (formerly locals in main()).
+inline constexpr Color BACKGROUND_COLOR_1 = {32, 32, 32, 255}; // grid / menu fill
+inline constexpr Color BACKGROUND_COLOR_2 = {38, 38, 38, 255}; // in-game margins
+
+namespace ui {
+
+// --- shared widgets (collapse the previously-duplicated drawing) ---
+
+// Draw `text` with a drop shadow: the shadow at (x+dx, y+dy), then the text at (x, y).
+void drawShadowText(const char* text, int x, int y, float fontSize, float spacing,
+                    Color fg, Color shadow, int dx, int dy);
+
+// Draw a rounded button: a filled rounded rect `bg` with `label` centered in `fg`. The caller
+// owns hover-color choice and the press/release latch (so latch semantics stay per-control).
+void drawRoundedButton(Rectangle r, const char* label, Color bg, Color fg,
+                       float roundness = 0.5f, float fontFrac = 0.5f);
+
+// --- per-screen draw + input (each returns immediately unless its screen is active) ---
+void drawGameOver(App& app, const Layout& lo);
+void drawSpeedButtons(App& app, const Config& cfg, const Assets& assets, const Layout& lo);
+void drawInGameBackButton(App& app, const Config& cfg, const Assets& assets, const Layout& lo);
+void drawMainMenu(App& app, const Config& cfg, const Assets& assets, const Layout& lo);
+void drawPlaceholder(App& app, const Layout& lo);
+
+} // namespace ui
