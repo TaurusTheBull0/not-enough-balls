@@ -1,0 +1,21 @@
+# Not Enough Balls — keep the repo to the project essentials.
+# Strategy: ignore everything at the repo root, then re-include the wanted paths.
+/*
+
+# Project content + the build/doc tooling.
+!/.gitignore
+!/src/
+!/assets/
+!/data/
+!/Makefile
+!/AGENTS.md
+!/build.sh
+!/run.sh
+
+# Never commit build artifacts, even if they land inside a tracked directory.
+*.o
+*.obj
+*.exe
+*.dll
+*.dsym
+/NotEnoughBalls
