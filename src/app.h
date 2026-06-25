@@ -1,0 +1,119 @@
+#pragma once
+// Core app state for Not Enough Balls: configuration, per-frame layout, sampled input, and the
+// mutable session state shared across the (immediate-mode) game loop.
+//
+// This header is deliberately raylib-free: Game/Renderer are forward-declared and App has an
+// out-of-line destructor (defined in app.cpp where those types are complete). That lets the
+// game_log and gameplay translation units include app.h and still compile without raylib.
+
+#include <memory>
+#include <functional>
+#include "Vec2D.h"   // may define a `PI` macro; neutralized just below
+
+// raylib also defines a `PI` macro; drop any macro PI so our value below is a real constant.
+#ifdef PI
+#undef PI
+#endif
+inline constexpr double PI = 3.14159265358979323846;
+
+class Game;
+class Renderer;
+
+enum class Screen { MainMenu, InGame, Customization, Settings, GameOver };
+
+// Immutable-per-run configuration (was the block of constants at the top of main()).
+struct Config {
+    Vec2D<int>    windowDim{800, 1650};
+    double        marginLeftU = 0.0, marginRightU = 0.0, marginTopU = 2.0, marginBottomU = 2.0;
+    Vec2D<int>    gridDim{7, 9};
+    double        blockWidth = 0.9;        // view units
+    double        ballRadius = 0.15;       // view units
+    Vec2D<double> ballStart{3.5, 0.15};    // launch origin (centre-bottom)
+    double        sprintDtStep = 0.0025;   // ~400 Hz base step while sprinting
+    int           sprintMaxIters = 200000; // safety cap on the sprint busy-loop
+    double        sprintUnlockSeconds = 3.0;
+    double        speedMultiplier = 10.0;
+    double        aimMinPull = 0.8;
+    double        aimMinAngle = 0.045;
+    double        ffPerScore = 0.02;
+    double        minFastForwardFactor = 5.0;
+    double        maxFastForwardFactor = 300.0;
+    const char*   gameLogPath = "data/game.json";
+};
+
+// Per-frame derived layout (was main()'s transform-recompute block). raylib-free: the caller
+// samples GetScreenWidth/Height() once and passes the dims in.
+struct Layout {
+    Vec2D<int> winDim;
+    double pxPerUnit = 1.0;
+    double marginLeft = 0.0, marginRight = 0.0, marginTop = 0.0, marginBottom = 0.0;
+    std::function<Vec2D<int>(const Vec2D<double>&)> viewToWin;
+    std::function<Vec2D<double>(const Vec2D<int>&)> winToView;
+    int gridX = 0, gridY = 0, gridW = 0, gridH = 0;
+};
+Layout computeLayout(const Config& cfg, Vec2D<int> winDim);
+
+// Input sampled ONCE per frame in main(), then passed to gameplay/ui so those units never call
+// raylib directly. raylib input is frame-stable, so this is equivalent to inline polling.
+struct FrameInput {
+    Vec2D<int>    mouseWin;
+    Vec2D<double> mouseView;
+    bool mouseLeftPressed = false;
+    bool mouseLeftDown = false;
+    bool mouseLeftReleased = false;
+    bool keyEnterPressed = false;
+    bool keyEscapePressed = false;
+    double dt = 0.0;
+    bool windowMinimized = false;
+};
+
+// All mutable session/UI state (was the scattered locals in main()).
+struct App {
+    std::unique_ptr<Game>     game;
+    std::unique_ptr<Renderer> renderer;
+
+    Screen screen = Screen::MainMenu;
+    bool   gameStarted = false;      // controls Continue availability
+
+    // Aim
+    Vec2D<double> ballDir{0, 1};
+    bool          isAiming = false;
+    Vec2D<double> aimAnchor{0, 0};
+
+    // Speed control
+    bool   sprintActive = false;
+    bool   fastForwardActive = false;
+    double fastForwardTimer = 0.0;
+    bool   sprintAvailable = false;
+
+    // Modal + press-release latches (press-then-release must occur on the same control)
+    bool confirmNewGame = false;
+    bool confirmConsumeClick = false;
+    bool pressedGameOverBack = false;
+    bool pressedSpeedButton = false;
+    bool pressedBackInGame = false;
+    int  pressedMainMenuIndex = -1;  // -1 when none
+    int  pressedModalButton = 0;     // 0 none, 1 Cancel, 2 Start New
+    bool pressedBackSimple = false;
+
+    // One-shot auto-replay after a restore
+    bool          autoReplayPending = false;
+    bool          autoReplayArmed = false;
+    Vec2D<double> autoReplayDir{0.0, 1.0};
+
+    // Logging
+    int roundIndex = 0;
+    // Tracks the row-shift animation across frames so the loop can detect when a round just
+    // resolved (animation committed) and log the new resolved state.
+    bool wasRowShiftAnimating = false;
+
+    App();
+    ~App();   // out-of-line (Game/Renderer complete in app.cpp)
+};
+
+// Build a fresh Game/Renderer and reset session state (archives any prior log first).
+void startNewGame(App& app, const Config& cfg);
+
+// Attempt to restore a run from cfg.gameLogPath; on success builds Game/Renderer, seeds App,
+// and arms a one-shot auto-replay. Returns true if a continuable run was loaded.
+bool tryRestoreFromLog(App& app, const Config& cfg);

@@ -1,0 +1,116 @@
+#include "app.h"
+#include "game.h"
+#include "renderer.h"   // pulls <raylib.h>; this TU is therefore not raylib-free
+#include "game_log.h"
+#include "coordinate_transform.h"
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+
+// Out-of-line so the unique_ptr<Game>/<Renderer> members are destroyed where both are complete.
+App::App() = default;
+App::~App() = default;
+
+Layout computeLayout(const Config& cfg, Vec2D<int> winDim) {
+    Layout lo;
+    lo.winDim = winDim;
+    const Vec2D<int>& gridDim = cfg.gridDim;
+
+    // Compute pxPerUnit from total units including margins so margins scale with window
+    double viewW = static_cast<double>(gridDim.x);
+    double viewH = static_cast<double>(gridDim.y);
+    double totalUnitsX = viewW + cfg.marginLeftU + cfg.marginRightU;
+    double totalUnitsY = viewH + cfg.marginTopU + cfg.marginBottomU;
+    if (totalUnitsX <= 0.0) totalUnitsX = viewW;
+    if (totalUnitsY <= 0.0) totalUnitsY = viewH;
+    double pxPerUnit = std::min(static_cast<double>(winDim.x) / totalUnitsX,
+                                static_cast<double>(winDim.y) / totalUnitsY);
+    if (pxPerUnit <= 0.0) pxPerUnit = 1.0;
+    lo.pxPerUnit = pxPerUnit;
+
+    // Convert unit-margins to pixels
+    lo.marginLeft = cfg.marginLeftU * pxPerUnit;
+    lo.marginRight = cfg.marginRightU * pxPerUnit;
+    lo.marginTop = cfg.marginTopU * pxPerUnit;
+    lo.marginBottom = cfg.marginBottomU * pxPerUnit;
+
+    // Build transforms using pixel margins
+    lo.viewToWin = viewToWindow(winDim, gridDim, lo.marginLeft, lo.marginRight, lo.marginTop, lo.marginBottom);
+    lo.winToView = windowToView(winDim, gridDim, lo.marginLeft, lo.marginRight, lo.marginTop, lo.marginBottom);
+
+    // Compute grid rectangle in window
+    double availW = static_cast<double>(winDim.x) - lo.marginLeft - lo.marginRight;
+    double availH = static_cast<double>(winDim.y) - lo.marginTop - lo.marginBottom;
+    if (availW <= 0.0) availW = 1.0;
+    if (availH <= 0.0) availH = 1.0;
+    double offsetX = lo.marginLeft + (availW - viewW * pxPerUnit) * 0.5;
+    double offsetY = lo.marginTop + (availH - viewH * pxPerUnit) * 0.5;
+    lo.gridX = static_cast<int>(std::round(offsetX));
+    lo.gridY = static_cast<int>(std::round(offsetY));
+    lo.gridW = static_cast<int>(std::round(viewW * pxPerUnit));
+    lo.gridH = static_cast<int>(std::round(viewH * pxPerUnit));
+    return lo;
+}
+
+void startNewGame(App& app, const Config& cfg) {
+    // Finalize + archive any existing log before overwriting it, using the OLD game's score.
+    finalizeAndArchiveLog(cfg.gameLogPath, app.game ? app.game->getScore() : 0);
+
+    app.game = std::make_unique<Game>(cfg.gridDim, cfg.blockWidth, cfg.ballRadius, cfg.ballStart);
+    app.renderer = std::make_unique<Renderer>(*app.game);
+    app.renderer->setAimConstraints(cfg.aimMinPull, cfg.aimMinAngle);
+    app.ballDir = Vec2D<double>(0, 1);
+    // Reset aim state to prevent accidental launch from previous clicks
+    app.isAiming = false;
+    app.aimAnchor = app.game->getBallStartPos();
+    app.gameStarted = true;
+    // Starting a new game should reset fast-forward/sprint states
+    app.sprintActive = false;
+    app.fastForwardActive = false;
+    app.fastForwardTimer = 0.0;
+    app.sprintAvailable = false;
+    // Reset round index, write the header, and log the initial (round 0) setup state
+    app.roundIndex = 0;
+    app.wasRowShiftAnimating = false;
+    writeGameLogHeader(cfg.gameLogPath, *app.game);
+    appendRoundSetup(cfg.gameLogPath, *app.game, app.roundIndex);
+    // Starting a fresh game cancels any pending restore auto replay
+    app.autoReplayPending = false;
+    app.autoReplayArmed = false;
+}
+
+bool tryRestoreFromLog(App& app, const Config& cfg) {
+    RestoreResult r = parseRestoreLog(cfg.gameLogPath, cfg.gridDim, cfg.blockWidth, cfg.ballRadius, cfg.ballStart);
+    if (!r.ok) return false;
+
+    // Build game and renderer matching the logged params
+    app.game = std::make_unique<Game>(r.gridDim, r.blockWidth, r.ballRadius, r.ballStart);
+    app.renderer = std::make_unique<Renderer>(*app.game);
+    app.renderer->setAimConstraints(cfg.aimMinPull, cfg.aimMinAngle);
+    // Apply blocks from the last logged round state
+    for (int y = 0; y < r.gridDim.y; ++y) {
+        for (int x = 0; x < r.gridDim.x; ++x) {
+            std::size_t idx = (std::size_t)y * (std::size_t)r.gridDim.x + (std::size_t)x;
+            if (idx < r.blocks.size()) {
+                app.game->setBlock(x, y, r.blocks[idx]);
+            }
+        }
+    }
+    // Set ball start to the logged fired position and score to k+1
+    app.game->setBallStartPos(r.firedPos);
+    app.game->setScore(r.lastRoundIdx + 1);
+    app.aimAnchor = app.game->getBallStartPos();
+
+    // Auto-replay ONLY if the game was closed mid-volley (the last entry is a fired shot). If it
+    // was closed between rounds, the last entry is an unfired "setup" entry holding the resolved
+    // board the player faces -> load it as-is and let the player aim fresh (no replay).
+    app.autoReplayPending = r.pendingShot;
+    app.autoReplayArmed = false;
+    app.autoReplayDir = r.firedDir;
+    // roundIndex is the current round (= score-1 = lastRoundIdx); the last log entry IS this round.
+    app.roundIndex = r.lastRoundIdx;
+    app.wasRowShiftAnimating = false;
+    // Mark game as started so Continue is enabled
+    app.gameStarted = true;
+    return true;
+}
