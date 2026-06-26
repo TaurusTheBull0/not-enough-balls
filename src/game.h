@@ -90,7 +90,7 @@ private:
     // Original start position at beginning of the volley (used to draw the original indicator)
     Vec2D<double> volleyOriginStartPos;
     // Current player score; number of balls fired per volley equals this value
-    int score = 1;
+    int score = 1; // TEST: start new games at 100 (normally 1)
     // Max bounces to use when computing paths (persist from last launch)
     int maxBouncesForLaunch = 100000;
 public:

@@ -8,7 +8,9 @@
 
 #include <memory>
 #include <functional>
+#include <vector>
 #include "Vec2D.h"   // may define a `PI` macro; neutralized just below
+#include "game_log.h" // HistoryEntry + persistence API (raylib-free, like this header)
 
 // raylib also defines a `PI` macro; drop any macro PI so our value below is a real constant.
 #ifdef PI
@@ -19,7 +21,7 @@ inline constexpr double PI = 3.14159265358979323846;
 class Game;
 class Renderer;
 
-enum class Screen { MainMenu, InGame, Customization, Settings, GameOver };
+enum class Screen { MainMenu, InGame, Customization, Settings, GameOver, History };
 
 // Immutable-per-run configuration (was the block of constants at the top of main()).
 struct Config {
@@ -39,6 +41,7 @@ struct Config {
     double        minFastForwardFactor = 5.0;
     double        maxFastForwardFactor = 300.0;
     const char*   gameLogPath = "data/game.json";
+    const char*   historyPath = "data/history.jsonl"; // append-only NDJSON store of finished games
 };
 
 // Per-frame derived layout (was main()'s transform-recompute block). raylib-free: the caller
@@ -106,6 +109,20 @@ struct App {
     // Tracks the row-shift animation across frames so the loop can detect when a round just
     // resolved (animation committed) and log the new resolved state.
     bool wasRowShiftAnimating = false;
+
+    // History screen (session-scoped: these reset only on app launch, since App is constructed once
+    // per process — which is exactly the "remember the sort while the app stays open" semantics).
+    std::vector<HistoryEntry> historyEntries;      // cached projection of historyPath
+    int   historyBest            = 0;              // max finalScore across the store
+    bool  historyNeedsReload     = true;           // reload + resort + reset-scroll on next draw
+    int   historySortColumn      = 0;              // 0 = Ended At, 1 = Score   (REMEMBERED)
+    bool  historySortDescending  = true;           // newest/highest first      (REMEMBERED)
+    float historyScroll          = 0.0f;           // px scrolled from top (reset on entry/sort)
+    bool  historyDragging        = false;          // click-drag scroll in the list body
+    float historyDragAnchorMouseY = 0.0f;
+    float historyDragAnchorScroll = 0.0f;
+    int   pressedHistoryHeader   = -1;             // -1 none, 0 = Ended At header, 1 = Score header
+    bool  pressedHistoryBack     = false;          // small top-left back-button latch
 
     App();
     ~App();   // out-of-line (Game/Renderer complete in app.cpp)

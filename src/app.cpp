@@ -53,8 +53,9 @@ Layout computeLayout(const Config& cfg, Vec2D<int> winDim) {
 }
 
 void startNewGame(App& app, const Config& cfg) {
-    // Finalize + archive any existing log before overwriting it, using the OLD game's score.
-    finalizeAndArchiveLog(cfg.gameLogPath, app.game ? app.game->getScore() : 0);
+    // Finalize + append any existing log to the history store before overwriting it, using the OLD
+    // game's score. No-op if there is no live log yet (first-ever game / already-archived game-over).
+    finalizeAndAppendHistory(cfg.gameLogPath, cfg.historyPath, app.game ? app.game->getScore() : 0);
 
     app.game = std::make_unique<Game>(cfg.gridDim, cfg.blockWidth, cfg.ballRadius, cfg.ballStart);
     app.renderer = std::make_unique<Renderer>(*app.game);

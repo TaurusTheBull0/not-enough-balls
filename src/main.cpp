@@ -24,7 +24,7 @@ int main()
     App app;
 
     // Window setup
-    SetConfigFlags(FLAG_WINDOW_RESIZABLE);
+    SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT);
     InitWindow(cfg.windowDim.x, cfg.windowDim.y, "Not Enough Balls");
     {
         Image icon = LoadImage("assets/icon.png");
@@ -35,10 +35,11 @@ int main()
 
     // Assets (textures require the GL context, so load after InitWindow and unload before close)
     Assets assets;
-    assets.sprint = LoadTexture("assets/sprint.png");
-    assets.fast   = LoadTexture("assets/fast_forward.png");
-    assets.back   = LoadTexture("assets/back.png");
-    assets.title  = LoadTexture("assets/title.png");
+    assets.sprint    = LoadTexture("assets/sprint.png");
+    assets.fast      = LoadTexture("assets/fast_forward.png");
+    assets.hamburger = LoadTexture("assets/hamburger.png");
+    assets.back      = LoadTexture("assets/back.png");
+    assets.title     = LoadTexture("assets/title.png");
 
     // Restore a saved run if present (no-op otherwise)
     (void)tryRestoreFromLog(app, cfg);
@@ -101,14 +102,16 @@ int main()
         ui::drawInGameBackButton(app, cfg, assets, lo);
         ui::drawMainMenu(app, cfg, assets, lo);
         ui::drawPlaceholder(app, lo);
+        ui::drawHistory(app, cfg, assets, lo);
 
         EndDrawing();
     }
 
-    if (assets.sprint.id != 0) UnloadTexture(assets.sprint);
-    if (assets.fast.id != 0)   UnloadTexture(assets.fast);
-    if (assets.back.id != 0)   UnloadTexture(assets.back);
-    if (assets.title.id != 0)  UnloadTexture(assets.title);
+    if (assets.sprint.id != 0)    UnloadTexture(assets.sprint);
+    if (assets.fast.id != 0)      UnloadTexture(assets.fast);
+    if (assets.hamburger.id != 0) UnloadTexture(assets.hamburger);
+    if (assets.back.id != 0)      UnloadTexture(assets.back);
+    if (assets.title.id != 0)     UnloadTexture(assets.title);
     CloseWindow();
     return 0;
 }

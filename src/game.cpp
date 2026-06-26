@@ -156,7 +156,16 @@ void Game::update(double dt) {
         while (!pendingSpawns.empty() && pendingSpawns.front() <= 0.0) {
             // New balls start on the current spawnPath (updated when branching occurs)
             const Path* p0 = spawnPath ? spawnPath : (paths.empty() ? &currentPath : paths.front().get());
-            Ball b(p0, 0.0);
+            // Sub-frame stagger. pendingSpawns.front() (<= 0) is how far PAST its spawn moment
+            // this ball already is; the overshoot `o = -front` (in [0, dt)) is the time it should
+            // already have travelled within this frame. Spawn it at time `o - dt` so the shared
+            // +dt advance in the stepping loop below lands it at exactly `o`. Without this, every
+            // ball whose timer crosses zero in the same frame starts at time 0 and they collapse
+            // into one cluster; at high fast-forward dt > spawnInterval, so clusters end up
+            // spaced exactly dt apart and advance dt/frame -> a perfect strobe lock (balls look
+            // frozen, and the gap grows with the fast-forward factor / score).
+            const double overshoot = -pendingSpawns.front();
+            Ball b(p0, overshoot - dt);
             b.lastCollisionIndex = -1;
             activeBalls.push_back(b);
             // remove the first pending spawn efficiently

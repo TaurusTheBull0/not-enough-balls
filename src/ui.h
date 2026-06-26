@@ -8,10 +8,11 @@
 
 // Game textures, loaded by main() after InitWindow (the UI is their only user, so they live here).
 struct Assets {
-    Texture2D sprint{}; // assets/sprint.png
-    Texture2D fast{};   // assets/fast_forward.png
-    Texture2D back{};   // assets/back.png
-    Texture2D title{};  // assets/title.png
+    Texture2D sprint{};    // assets/sprint.png
+    Texture2D fast{};      // assets/fast_forward.png
+    Texture2D hamburger{}; // assets/hamburger.png (in-game top-left menu button)
+    Texture2D back{};      // assets/back.png (small back arrow, e.g. the History screen)
+    Texture2D title{};     // assets/title.png
 };
 
 // Background palette (formerly locals in main()).
@@ -37,5 +38,8 @@ void drawSpeedButtons(App& app, const Config& cfg, const Assets& assets, const L
 void drawInGameBackButton(App& app, const Config& cfg, const Assets& assets, const Layout& lo);
 void drawMainMenu(App& app, const Config& cfg, const Assets& assets, const Layout& lo);
 void drawPlaceholder(App& app, const Layout& lo);
+// Scrollable, sortable list of every finished game (data/history.jsonl): Ended At + Score columns,
+// small back.png top-left, best score top-right. Sort state is remembered for the app session.
+void drawHistory(App& app, const Config& cfg, const Assets& assets, const Layout& lo);
 
 } // namespace ui

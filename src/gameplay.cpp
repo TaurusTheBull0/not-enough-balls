@@ -103,8 +103,8 @@ void checkGameOver(App& app, const Config& cfg) {
         // No game to continue anymore
         app.gameStarted = false;
         app.screen = Screen::GameOver;
-        // Add finished timestamp + final score to the log, then archive it
-        finalizeAndArchiveLog(cfg.gameLogPath, game->getScore());
+        // Add finished timestamp + final score to the log, then append it to the history store
+        finalizeAndAppendHistory(cfg.gameLogPath, cfg.historyPath, game->getScore());
     }
 }
 

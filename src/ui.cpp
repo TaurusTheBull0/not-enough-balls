@@ -132,10 +132,10 @@ void drawInGameBackButton(App& app, const Config& cfg, const Assets& assets, con
     int cy = static_cast<int>(std::round(gridTopY * 0.5));
     int bx = paddingX;
     int by = cy - btnSize / 2;
-    if (assets.back.id != 0) {
-        Rectangle src{ 0, 0, (float)assets.back.width, (float)assets.back.height };
+    if (assets.hamburger.id != 0) {
+        Rectangle src{ 0, 0, (float)assets.hamburger.width, (float)assets.hamburger.height };
         Rectangle dst{ (float)bx, (float)by, (float)btnSize, (float)btnSize };
-        DrawTexturePro(assets.back, src, dst, { 0, 0 }, 0.0f, WHITE);
+        DrawTexturePro(assets.hamburger, src, dst, { 0, 0 }, 0.0f, WHITE);
     }
     if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
         Vector2 m = GetMousePosition();
@@ -186,12 +186,14 @@ void drawMainMenu(App& app, const Config& cfg, const Assets& assets, const Layou
     int btnH = std::max(36, std::min((int)std::lround(cellPx * 0.95), 112));
     int spacing = std::max(12, std::min((int)std::lround(cellPx * 0.4), 48));
     int btnW = std::min(std::max(240, (int)std::lround(lo.pxPerUnit * 4.0)), GetScreenWidth() - 80);
-    int totalH = 4 * btnH + 3 * spacing;
+    int totalH = 5 * btnH + 4 * spacing;
     int startY = (GetScreenHeight() - totalH) / 2;
     startY += (int)std::lround(lo.pxPerUnit); // move buttons down by one view unit
     int cx = (GetScreenWidth() - btnW) / 2;
-    for (int i = 0; i < 4; ++i) {
-        const char* label = (i == 0) ? "Continue" : (i == 1) ? "New Game" : (i == 2) ? "Customization" : "Settings";
+    for (int i = 0; i < 5; ++i) {
+        const char* resumeLabel = (app.gameStarted && app.game)
+            ? TextFormat("Resume (%d)", app.game->getScore()) : "Resume";
+        const char* label = (i == 0) ? resumeLabel : (i == 1) ? "New Game" : (i == 2) ? "History" : (i == 3) ? "Customization" : "Settings";
         bool enabled = (i == 0) ? app.gameStarted : true;
         int y = startY + i * (btnH + spacing);
         Rectangle r{ (float)cx, (float)y, (float)btnW, (float)btnH };
@@ -222,8 +224,11 @@ void drawMainMenu(App& app, const Config& cfg, const Assets& assets, const Layou
                     }
                     app.screen = Screen::InGame;
                 } else if (i == 2) {
-                    app.screen = Screen::Customization;
+                    app.screen = Screen::History;
+                    app.historyNeedsReload = true; // reload the store + reset scroll on entry
                 } else if (i == 3) {
+                    app.screen = Screen::Customization;
+                } else if (i == 4) {
                     app.screen = Screen::Settings;
                 }
             }
@@ -343,6 +348,200 @@ void drawPlaceholder(App& app, const Layout& lo) {
         }
         app.pressedBackSimple = false;
     }
+}
+
+void drawHistory(App& app, const Config& cfg, const Assets& assets, const Layout& lo) {
+    if (app.screen != Screen::History) return;
+
+    // Reload + resort + reset scroll on entry (the menu button sets historyNeedsReload). Never read
+    // the file per frame.
+    if (app.historyNeedsReload) {
+        app.historyEntries = loadHistory(cfg.historyPath);
+        app.historyBest = historyBestScore(app.historyEntries);
+        sortHistory(app.historyEntries, app.historySortColumn, app.historySortDescending);
+        app.historyScroll = 0.0f;
+        app.historyNeedsReload = false;
+    }
+
+    const int    sw  = GetScreenWidth();
+    const int    sh  = GetScreenHeight();
+    const double ppu = lo.pxPerUnit;
+    const int    pad = std::max(12, (int)std::lround(ppu * 0.25));
+    const int    innerPad = std::max(8, (int)std::lround(ppu * 0.18));
+    const Color  triActive{ 230, 230, 230, 255 };
+    const Color  triDim{ 110, 110, 110, 255 };
+    const Color  lblDim{ 150, 150, 150, 255 };
+
+    Vector2 mp = GetMousePosition();
+
+    // Sort arrow: apex-down for descending (largest/newest on top), apex-up for ascending.
+    // Vertex order keeps raylib's CCW winding so the triangle is not back-face culled.
+    auto drawSortTri = [](float cx, float cy, float s, bool down, Color col) {
+        if (down)
+            DrawTriangle(Vector2{ cx + s, cy - s }, Vector2{ cx - s, cy - s }, Vector2{ cx, cy + s }, col);
+        else
+            DrawTriangle(Vector2{ cx, cy - s }, Vector2{ cx - s, cy + s }, Vector2{ cx + s, cy + s }, col);
+    };
+
+    // --- Top bar: small back button (left), title (center), best score (right) ---
+    int bb    = std::max(28, (int)std::lround(ppu * 0.6));
+    int backX = pad;
+    int backY = std::max(pad, (lo.gridY - bb) / 2);
+    Rectangle backRect{ (float)backX, (float)backY, (float)bb, (float)bb };
+    if (assets.back.id != 0) {
+        Rectangle src{ 0, 0, (float)assets.back.width, (float)assets.back.height };
+        DrawTexturePro(assets.back, src, backRect, { 0, 0 }, 0.0f, WHITE);
+    } else {
+        drawShadowText("<", backX, backY, (float)bb, 1.0f, WHITE, BLACK, 1, 1);
+    }
+    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(mp, backRect)) {
+        app.pressedHistoryBack = true;
+    }
+    if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) {
+        if (app.pressedHistoryBack && CheckCollisionPointRec(mp, backRect)) {
+            app.screen = Screen::MainMenu;
+        }
+        app.pressedHistoryBack = false;
+    }
+
+    // Title (centered in the top bar)
+    {
+        const char* pageTitle = "History";
+        int   tfs = std::max(22, std::min((int)std::lround(ppu * 0.5), 64));
+        float tsp = std::max(1.0f, (float)tfs * 0.06f);
+        Vector2 tsz = MeasureTextEx(GetFontDefault(), pageTitle, (float)tfs, tsp);
+        int tx = (sw - (int)tsz.x) / 2;
+        int ty = backY + (bb - tfs) / 2;
+        drawShadowText(pageTitle, tx, ty, (float)tfs, tsp, WHITE, BLACK, 2, 2);
+    }
+
+    // Best score (right-aligned)
+    {
+        const char* bestLbl = TextFormat("Best: %d", app.historyBest);
+        int   bfs = std::max(16, std::min((int)std::lround(ppu * 0.34), 44));
+        float bsp = std::max(1.0f, (float)bfs * 0.06f);
+        Vector2 bsz = MeasureTextEx(GetFontDefault(), bestLbl, (float)bfs, bsp);
+        int bx = sw - pad - (int)bsz.x;
+        int by = backY + (bb - bfs) / 2;
+        drawShadowText(bestLbl, bx, by, (float)bfs, bsp, WHITE, BLACK, 1, 1);
+    }
+
+    // --- Column headers (two clickable columns with sort triangles) ---
+    int listX = pad;
+    int listW = sw - 2 * pad;
+    int headerY = backY + bb + std::max(pad, (int)std::lround(ppu * 0.3));
+    int headerH = std::max(24, (int)std::lround(ppu * 0.5));
+    int headFS  = std::max(16, std::min((int)std::lround(ppu * 0.34), 48));
+    float headSpacing = std::max(1.0f, (float)headFS * 0.06f);
+    int hy = headerY + (headerH - headFS) / 2;
+    float triS = std::max(4.0f, (float)headFS * 0.22f);
+    float triCy = (float)headerY + headerH * 0.5f;
+    int splitX = listX + (int)std::lround(listW * 0.62);
+    Rectangle endedHeader{ (float)listX, (float)headerY, (float)(splitX - listX), (float)headerH };
+    Rectangle scoreHeader{ (float)splitX, (float)headerY, (float)(listX + listW - splitX), (float)headerH };
+
+    bool act0 = (app.historySortColumn == 0);
+    bool act1 = (app.historySortColumn == 1);
+
+    // Ended At (left-aligned label + trailing arrow)
+    drawShadowText("Ended At", listX + innerPad, hy, (float)headFS, headSpacing,
+                   act0 ? WHITE : lblDim, BLACK, 1, 1);
+    Vector2 l0 = MeasureTextEx(GetFontDefault(), "Ended At", (float)headFS, headSpacing);
+    drawSortTri((float)(listX + innerPad) + l0.x + triS + 6.0f, triCy, triS,
+                act0 ? app.historySortDescending : true, act0 ? triActive : triDim);
+
+    // Score (right-aligned group: label then arrow at the far right)
+    {
+        const char* hdr = "Score";
+        Vector2 l1 = MeasureTextEx(GetFontDefault(), hdr, (float)headFS, headSpacing);
+        float tri1cx = (float)(listX + listW - innerPad) - triS;
+        int   lbl1x = (int)(tri1cx - triS - 6.0f - l1.x);
+        drawShadowText(hdr, lbl1x, hy, (float)headFS, headSpacing, act1 ? WHITE : lblDim, BLACK, 1, 1);
+        drawSortTri(tri1cx, triCy, triS, act1 ? app.historySortDescending : true,
+                    act1 ? triActive : triDim);
+    }
+
+    // Header click -> select column / toggle direction, then resort + reset scroll
+    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+        if (CheckCollisionPointRec(mp, endedHeader)) app.pressedHistoryHeader = 0;
+        else if (CheckCollisionPointRec(mp, scoreHeader)) app.pressedHistoryHeader = 1;
+    }
+    if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) {
+        int rel = -1;
+        if (CheckCollisionPointRec(mp, endedHeader)) rel = 0;
+        else if (CheckCollisionPointRec(mp, scoreHeader)) rel = 1;
+        if (rel != -1 && app.pressedHistoryHeader == rel) {
+            if (rel == app.historySortColumn) {
+                app.historySortDescending = !app.historySortDescending; // toggle direction
+            } else {
+                app.historySortColumn = rel;
+                app.historySortDescending = true; // both columns default to descending when selected
+            }
+            sortHistory(app.historyEntries, app.historySortColumn, app.historySortDescending);
+            app.historyScroll = 0.0f;
+        }
+        app.pressedHistoryHeader = -1;
+    }
+
+    // --- Scrollable list ---
+    int listTop = headerY + headerH + std::max(6, (int)std::lround(ppu * 0.12));
+    int bottomMargin = std::max(pad, (int)std::lround(ppu * 0.5));
+    int listH = std::max(0, (sh - bottomMargin) - listTop);
+    int rowH  = std::max(28, (int)std::lround(ppu * 0.55));
+    int rowFS = std::max(14, std::min((int)std::lround(ppu * 0.30), 40));
+    float rowSpacing = std::max(1.0f, (float)rowFS * 0.06f);
+
+    DrawRectangle(listX, listTop - 3, listW, 2, Color{ 70, 70, 70, 255 }); // separator under header
+
+    int   n = (int)app.historyEntries.size();
+    float contentH = (float)n * (float)rowH;
+    float maxScroll = std::max(0.0f, contentH - (float)listH);
+
+    // Wheel scroll
+    float wheel = GetMouseWheelMove();
+    if (wheel != 0.0f) app.historyScroll -= wheel * (float)rowH * 3.0f;
+
+    // Click-drag scroll within the list body (touch-style; rows aren't clickable, headers are above)
+    Rectangle listRect{ (float)listX, (float)listTop, (float)listW, (float)listH };
+    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(mp, listRect)) {
+        app.historyDragging = true;
+        app.historyDragAnchorMouseY = mp.y;
+        app.historyDragAnchorScroll = app.historyScroll;
+    }
+    if (app.historyDragging) {
+        if (IsMouseButtonDown(MOUSE_BUTTON_LEFT))
+            app.historyScroll = app.historyDragAnchorScroll - (mp.y - app.historyDragAnchorMouseY);
+        if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT))
+            app.historyDragging = false;
+    }
+    app.historyScroll = std::clamp(app.historyScroll, 0.0f, maxScroll);
+
+    std::time_t nowT = std::time(nullptr); // anchor for Windows-style relative date formatting
+    BeginScissorMode(listX, listTop, listW, listH);
+    if (n == 0) {
+        const char* empt = "No games yet.";
+        int   efs = std::max(16, std::min((int)std::lround(ppu * 0.4), 48));
+        float esp = std::max(1.0f, (float)efs * 0.06f);
+        Vector2 esz = MeasureTextEx(GetFontDefault(), empt, (float)efs, esp);
+        int ex = (sw - (int)esz.x) / 2;
+        int ey = listTop + (listH - (int)esz.y) / 2;
+        drawShadowText(empt, ex, ey, (float)efs, esp, lblDim, BLACK, 1, 1);
+    } else {
+        for (int i = 0; i < n; ++i) {
+            float ry = (float)listTop - app.historyScroll + (float)i * (float)rowH;
+            if (ry + rowH < (float)listTop || ry > (float)(listTop + listH)) continue; // cull off-screen
+            const HistoryEntry& e = app.historyEntries[(size_t)i];
+            if (i % 2 == 1) DrawRectangle(listX, (int)ry, listW, rowH, Color{ 40, 40, 40, 255 });
+            int ty = (int)ry + (rowH - rowFS) / 2;
+            std::string left = formatHistoryTimestamp(e.endedAt, nowT);
+            drawShadowText(left.c_str(), listX + innerPad, ty, (float)rowFS, rowSpacing, WHITE, BLACK, 1, 1);
+            const char* right = TextFormat("%d", e.finalScore);
+            Vector2 rsz = MeasureTextEx(GetFontDefault(), right, (float)rowFS, rowSpacing);
+            int rx = listX + listW - innerPad - (int)rsz.x;
+            drawShadowText(right, rx, ty, (float)rowFS, rowSpacing, WHITE, BLACK, 1, 1);
+        }
+    }
+    EndScissorMode();
 }
 
 } // namespace ui
