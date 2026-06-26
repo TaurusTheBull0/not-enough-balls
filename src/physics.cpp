@@ -338,6 +338,19 @@ bool firstBlockHit(
         return cx >= 0 && cy >= 0 && cx < gridDim.x && cy < gridDim.y;
     };
 
+    // Guard: if the ray ORIGINATES outside the grid, march the DDA until the cell first enters it.
+    // Without this the scan below (`while (insideGrid(cell))`) never starts, so EVERY block is
+    // silently skipped and only a wall hit is returned -- the ball phases straight through any blocks
+    // in its way. Normal play never starts a path out-of-grid, but a degenerate origin -- e.g. a
+    // sub-frame-staggered spawn position a hair below the floor (see Ball::position(), §11) -- would
+    // otherwise produce exactly that. Bounded, so a ray that never enters the grid still terminates
+    // (falling through to the wall hit). No-op for the normal in-grid case.
+    for (int guard = 0, guardMax = 2 * (gridDim.x + gridDim.y) + 4;
+         !insideGrid(cell.x, cell.y) && guard < guardMax; ++guard) {
+        if (tMaxX < tMaxY) { cell.x += stepX; tMaxX += tDeltaX; }
+        else               { cell.y += stepY; tMaxY += tDeltaY; }
+    }
+
     while (insideGrid(cell.x, cell.y)) {
         // Narrow phase: test 3x3 neighborhood
         double bestT = std::numeric_limits<double>::infinity();

@@ -155,6 +155,20 @@ void drawInGameBackButton(App& app, const Config& cfg, const Assets& assets, con
     }
 }
 
+void drawDebugIndicator(App& app, const Config& cfg, const Layout& lo) {
+    if (!(app.screen == Screen::InGame && cfg.debugScenario.enabled)) return;
+    const Config::DebugScenario& ds = cfg.debugScenario;
+    const char* label = ds.autoFire
+        ? TextFormat("DEBUG  Game #%ld  R%d", ds.gameId, ds.round)
+        : TextFormat("DEBUG  Game #%ld  R%d  (manual aim)", ds.gameId, ds.round);
+    int fontSize = std::max(14, (int)std::lround(lo.pxPerUnit * 0.32));
+    float spacing = std::max(1.0f, (float)fontSize * 0.06f);
+    Vector2 sz = MeasureTextEx(GetFontDefault(), label, (float)fontSize, spacing);
+    int x = (GetScreenWidth() - (int)sz.x) / 2;                 // top-centre, above the score
+    int y = std::max(4, (int)std::lround(lo.pxPerUnit * 0.15));
+    drawShadowText(label, x, y, (float)fontSize, spacing, Color{ 255, 200, 60, 255 }, BLACK, 2, 2);
+}
+
 void drawMainMenu(App& app, const Config& cfg, const Assets& assets, const Layout& lo) {
     if (app.screen != Screen::MainMenu) return;
 

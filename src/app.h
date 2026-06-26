@@ -44,6 +44,22 @@ struct Config {
     const char*   historyPath = "data/history.jsonl";      // append-only NDJSON store of finished games
     const char*   gameCounterPath = "data/game_counter.txt"; // persistent monotonic game-id counter
     const char*   favoritesPath = "data/favorites.txt";    // game ids pinned to the top of History
+
+    // ── Debug scenario launcher (a permanent bug-investigation tool) ────────────────────────────
+    // When `enabled`, starting a New Game loads a specific logged round from the history store
+    // (data/history.jsonl) instead of a fresh random board, and — if `autoFire` — immediately
+    // replays that round's recorded shot. Built to reproduce collision/path bugs from a saved game
+    // (e.g. a ball phasing through a block). A debug-scenario run is ephemeral: it writes nothing to
+    // any save file (not the live log, the history store, or the id counter). Set `enabled = false`
+    // for normal play — that is the normal state. See applyDebugScenario().
+    struct DebugScenario {
+        bool enabled     = false;   // master toggle; false = normal New Game (the normal-play state)
+        long gameId      = 0;      // history.jsonl game id ("#N") to load
+        int  round       = 0;     // log roundIndex to fire; an unfired "setup" round falls back to the last real shot
+        bool autoFire    = true;   // replay the recorded shot on entry (false = load the board and aim manually)
+        bool fastForward = false;  // also engage fast-forward when firing (to match a fast-forward-only bug)
+    };
+    DebugScenario debugScenario;
 };
 
 // Per-frame derived layout (was main()'s transform-recompute block). raylib-free: the caller
@@ -165,6 +181,13 @@ void startNewGame(App& app, const Config& cfg);
 // Attempt to restore a run from cfg.gameLogPath; on success builds Game/Renderer, seeds App,
 // and arms a one-shot auto-replay. Returns true if a continuable run was loaded.
 bool tryRestoreFromLog(App& app, const Config& cfg);
+
+// Debug bug-investigation tool: if cfg.debugScenario.enabled, replace the just-started game's board
+// with a logged round from the history store and (optionally) arm its recorded shot, so a saved
+// collision/path bug can be reproduced deterministically on New Game. Called at the end of
+// startNewGame. Returns true if a scenario was loaded; a no-op returning false when disabled or the
+// requested game/round can't be found, so normal New Game proceeds unchanged.
+bool applyDebugScenario(App& app, const Config& cfg);
 
 // Open the replay viewer for the game at physical line `lineIndex` of the history store (`id` is
 // the game's stored id, shown to the user). Builds a separate replayGame/replayRenderer and moves

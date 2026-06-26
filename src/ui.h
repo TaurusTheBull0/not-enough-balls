@@ -38,6 +38,9 @@ void drawRoundedButton(Rectangle r, const char* label, Color bg, Color fg,
 void drawGameOver(App& app, const Layout& lo);
 void drawSpeedButtons(App& app, const Config& cfg, const Assets& assets, const Layout& lo);
 void drawInGameBackButton(App& app, const Config& cfg, const Assets& assets, const Layout& lo);
+// In-game overlay shown only while cfg.debugScenario.enabled: a small "DEBUG  Game #N  R<round>"
+// badge so a debug-scenario run (a reproduced logged shot) is never mistaken for a real game.
+void drawDebugIndicator(App& app, const Config& cfg, const Layout& lo);
 void drawMainMenu(App& app, const Config& cfg, const Assets& assets, const Layout& lo);
 void drawPlaceholder(App& app, const Assets& assets, const Layout& lo);
 // Scrollable, sortable list of every finished game (data/history.jsonl): Ended At + Score columns,

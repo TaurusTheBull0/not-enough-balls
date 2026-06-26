@@ -61,10 +61,15 @@ struct Ball {
 
         // before first collision
         if (time <= colls.front().time) {
-            double t0 = 0.0;
+            // At or before launch: the ball sits AT the launch origin. Never extrapolate backward.
+            // Newly spawned balls are given a NEGATIVE sub-frame-stagger time (see Game::update);
+            // extrapolating from a negative time would place the ball behind/below the origin (e.g.
+            // y < 0). If onBlockDestroyed then re-splices such a ball, computeBallPath starts from a
+            // point OUTSIDE the grid, where firstBlockHit's DDA loop never runs and silently skips
+            // ALL blocks -> the ball inherits a straight-to-the-wall path and phases through blocks.
             double t1 = colls.front().time;
-            if (t1 <= t0) return colls.front().pos;
-            double alpha = (time - t0) / (t1 - t0);
+            if (time <= 0.0 || t1 <= 0.0) return path->startPos;
+            double alpha = time / t1;
             return Vec2D<double>(path->startPos.x + (colls.front().pos.x - path->startPos.x) * alpha,
                                  path->startPos.y + (colls.front().pos.y - path->startPos.y) * alpha);
         }

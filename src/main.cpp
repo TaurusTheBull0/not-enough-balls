@@ -109,6 +109,7 @@ int main()
         ui::drawSpeedButtons(app, cfg, assets, lo);
         gameplay::resetSpeedFlagsAtVolleyEnd(app);
         ui::drawInGameBackButton(app, cfg, assets, lo);
+        ui::drawDebugIndicator(app, cfg, lo);
         ui::drawMainMenu(app, cfg, assets, lo);
         ui::drawPlaceholder(app, assets, lo);
         ui::drawHistory(app, cfg, assets, lo);
