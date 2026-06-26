@@ -120,6 +120,13 @@ void Renderer::render() {
     drawBalls();
 }
 
+void Renderer::renderReplay() {
+    // Static frame for the replay viewer: the round's blocks plus the resting ball and the short
+    // aim ray (both from drawAimIndicator). No score text, in-flight balls, particles, or counter.
+    drawBlocks();
+    drawAimIndicator();
+}
+
 void Renderer::drawScore() {
     // Draw the current score centered; scale with pxPerUnit and shift with grid top when centered
     const double cellPx = game.getBlockWidth() * pxPerUnit;

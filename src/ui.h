@@ -13,6 +13,8 @@ struct Assets {
     Texture2D hamburger{}; // assets/hamburger.png (in-game top-left menu button)
     Texture2D back{};      // assets/back.png (small back arrow, e.g. the History screen)
     Texture2D title{};     // assets/title.png
+    Texture2D favorite{};  // assets/favorite.png (History row: pin to top)
+    Texture2D del{};       // assets/delete.png   (History row: delete game)
 };
 
 // Background palette (formerly locals in main()).
@@ -37,9 +39,13 @@ void drawGameOver(App& app, const Layout& lo);
 void drawSpeedButtons(App& app, const Config& cfg, const Assets& assets, const Layout& lo);
 void drawInGameBackButton(App& app, const Config& cfg, const Assets& assets, const Layout& lo);
 void drawMainMenu(App& app, const Config& cfg, const Assets& assets, const Layout& lo);
-void drawPlaceholder(App& app, const Layout& lo);
+void drawPlaceholder(App& app, const Assets& assets, const Layout& lo);
 // Scrollable, sortable list of every finished game (data/history.jsonl): Ended At + Score columns,
 // small back.png top-left, best score top-right. Sort state is remembered for the app session.
 void drawHistory(App& app, const Config& cfg, const Assets& assets, const Layout& lo);
+
+// Replay viewer chrome over the static scene rendered by main: small back.png (top-left, opens the
+// exit confirm), "Score: X" label, and a discrete round slider with arrow buttons at the bottom.
+void drawReplay(App& app, const Config& cfg, const Assets& assets, const Layout& lo);
 
 } // namespace ui

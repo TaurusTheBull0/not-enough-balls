@@ -26,6 +26,11 @@ public:
     // Perform the actual rendering (BeginDrawing()/EndDrawing() are handled by caller)
     void render();
 
+    // Draw a STATIC replay frame: blocks + the resting ball + the short aim ray only (no score
+    // text, in-flight balls, particles, or spawn counter). The aim ray is shown iff a prior
+    // updateAimState(true, ...) set an aiming direction (the round's fired direction).
+    void renderReplay();
+
     // Set constraints coming from main (min pull / min angle)
     void setAimConstraints(double minPull, double minAngle) { aimMinPull = minPull; aimMinAngle = minAngle; }
 

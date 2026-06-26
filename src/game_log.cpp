@@ -80,6 +80,53 @@ std::string formatHistoryTimestamp(const std::string& isoUtc, std::time_t now) {
     return std::string(buf);
 }
 
+std::string formatHistoryTimestampFull(const std::string& isoUtc) {
+    if (isoUtc.size() < 19 || isoUtc[4] != '-' || isoUtc[7] != '-' || isoUtc[10] != 'T') return isoUtc;
+    int Y  = std::atoi(isoUtc.substr(0, 4).c_str());
+    int Mo = std::atoi(isoUtc.substr(5, 2).c_str());
+    int D  = std::atoi(isoUtc.substr(8, 2).c_str());
+    int H  = std::atoi(isoUtc.substr(11, 2).c_str());
+    int Mi = std::atoi(isoUtc.substr(14, 2).c_str());
+    int S  = std::atoi(isoUtc.substr(17, 2).c_str());
+    if (Mo < 1 || Mo > 12 || D < 1 || D > 31) return isoUtc;
+
+    std::time_t utc = (std::time_t)daysFromCivil(Y, Mo, D) * 86400 + H * 3600 + Mi * 60 + S;
+    std::tm loc{};
+    #ifdef _WIN32
+    localtime_s(&loc, &utc);
+    #else
+    localtime_r(&utc, &loc);
+    #endif
+
+    static const char* MONTH[] = { "January", "February", "March", "April", "May", "June",
+                                   "July", "August", "September", "October", "November", "December" };
+    int h12 = loc.tm_hour % 12; if (h12 == 0) h12 = 12;
+    const char* ap = (loc.tm_hour < 12) ? "AM" : "PM";
+    char buf[64];
+    std::snprintf(buf, sizeof(buf), "%s %d, %d at %d:%02d %s",
+                  MONTH[loc.tm_mon % 12], loc.tm_mday, loc.tm_year + 1900, h12, loc.tm_min, ap);
+    return std::string(buf);
+}
+
+long nextGameId(const char* counterPath, const char* historyPath) {
+    long last = -1;
+    {
+        std::ifstream cin(counterPath);
+        if (cin) cin >> last;
+    }
+    if (last < 0) {
+        // First run with no counter yet: seed once so ids continue past any pre-counter games.
+        last = 0;
+        std::ifstream hin(historyPath, std::ios::in | std::ios::binary);
+        if (hin) last = (long)std::count(std::istreambuf_iterator<char>(hin),
+                                         std::istreambuf_iterator<char>(), '\n');
+    }
+    long id = last + 1;
+    std::ofstream cout(counterPath, std::ios::trunc);
+    if (cout) cout << id << "\n";
+    return id;
+}
+
 void writeGameLogHeader(const char* path, const Game& g) {
     std::ofstream ofs(path, std::ios::trunc);
     if (!ofs) return;
@@ -176,7 +223,7 @@ static std::string collapseToOneLine(std::string s) {
     return s;
 }
 
-void finalizeAndAppendHistory(const char* path, const char* historyPath, int finalScore) {
+void finalizeAndAppendHistory(const char* path, const char* historyPath, const char* counterPath, int finalScore) {
     // No live log -> nothing to finalize. This makes the first-ever New Game and the New Game that
     // follows a game-over (where the log was already removed) safe no-ops: no bogus line appended.
     std::ifstream ifs(path, std::ios::in | std::ios::binary);
@@ -185,12 +232,15 @@ void finalizeAndAppendHistory(const char* path, const char* historyPath, int fin
     ifs.close();
     if (content.empty()) { std::remove(path); return; }
 
-    // Build the finalized record IN MEMORY: insert endedAt/finalScore before the last '}'.
+    // The next game id comes from the persistent global counter (seeded once from the store).
+    long nextId = nextGameId(counterPath, historyPath);
+
+    // Build the finalized record IN MEMORY: insert id/endedAt/finalScore before the last '}'.
     auto endedAt = makeISO8601UTC(std::time(nullptr));
     size_t pos = content.find_last_of('}');
     if (pos != std::string::npos) {
         std::ostringstream meta;
-        meta << ",\"endedAt\":\"" << endedAt << "\",\"finalScore\":" << finalScore;
+        meta << ",\"id\":" << nextId << ",\"endedAt\":\"" << endedAt << "\",\"finalScore\":" << finalScore;
         content.insert(pos, meta.str());
     }
 
@@ -373,6 +423,8 @@ std::vector<HistoryEntry> loadHistory(const char* historyPath) {
         e.endedAt    = extractQuoted(line, "\"endedAt\":\"");
         e.startedAt  = extractQuoted(line, "\"startedAt\":\"");
         e.lineIndex  = thisIdx;
+        size_t ip = line.find("\"id\":");
+        e.id = (ip != std::string::npos) ? std::atol(line.c_str() + ip + 5) : (thisIdx + 1); // legacy fallback
         out.push_back(std::move(e));
     }
     return out;
@@ -388,12 +440,163 @@ void sortHistory(std::vector<HistoryEntry>& entries, int column, bool descending
     auto cmp = [column](const HistoryEntry& a, const HistoryEntry& b) -> bool {
         if (column == 1) { // Score
             if (a.finalScore != b.finalScore) return a.finalScore < b.finalScore;
-            return a.endedAt < b.endedAt;  // tiebreak chronologically
+            return a.id < b.id;  // tiebreak by game number
         }
-        return a.endedAt < b.endedAt;      // column 0: Ended At (chronological)
+        return a.id < b.id;      // column 0: Game number (monotonic with time)
     };
     std::stable_sort(entries.begin(), entries.end(),
         [&](const HistoryEntry& a, const HistoryEntry& b) {
-            return descending ? cmp(b, a) : cmp(a, b);
+            if (a.favorite != b.favorite) return a.favorite; // favorites pinned on top, always
+            return descending ? cmp(b, a) : cmp(a, b);        // active sort within each group
         });
+}
+
+// Favorites file: one game id per line.
+static std::vector<long> readFavoriteIds(const char* favoritesPath) {
+    std::vector<long> ids;
+    std::ifstream ifs(favoritesPath);
+    long v;
+    while (ifs >> v) ids.push_back(v);
+    return ids;
+}
+static void writeFavoriteIds(const char* favoritesPath, const std::vector<long>& ids) {
+    std::ofstream ofs(favoritesPath, std::ios::trunc);
+    if (!ofs) return;
+    for (long v : ids) ofs << v << "\n";
+}
+
+void markFavorites(std::vector<HistoryEntry>& entries, const char* favoritesPath) {
+    std::vector<long> ids = readFavoriteIds(favoritesPath);
+    for (auto& e : entries)
+        e.favorite = std::find(ids.begin(), ids.end(), e.id) != ids.end();
+}
+
+bool toggleFavorite(const char* favoritesPath, long id) {
+    std::vector<long> ids = readFavoriteIds(favoritesPath);
+    auto it = std::find(ids.begin(), ids.end(), id);
+    bool nowFavorite;
+    if (it != ids.end()) { ids.erase(it); nowFavorite = false; }
+    else                 { ids.push_back(id); nowFavorite = true; }
+    writeFavoriteIds(favoritesPath, ids);
+    return nowFavorite;
+}
+
+void deleteGame(const char* historyPath, const char* favoritesPath, long lineIndex, long id) {
+    // Rewrite the store without the line at lineIndex.
+    std::ifstream ifs(historyPath, std::ios::in | std::ios::binary);
+    if (ifs) {
+        std::vector<std::string> kept;
+        std::string line;
+        long idx = 0;
+        while (std::getline(ifs, line)) {
+            if (idx != lineIndex) kept.push_back(line);
+            ++idx;
+        }
+        ifs.close();
+        std::ofstream ofs(historyPath, std::ios::trunc | std::ios::binary);
+        if (ofs) for (const auto& l : kept) ofs << l << "\n";
+    }
+    // Prune the id from favorites (if present).
+    std::vector<long> ids = readFavoriteIds(favoritesPath);
+    auto it = std::find(ids.begin(), ids.end(), id);
+    if (it != ids.end()) { ids.erase(it); writeFavoriteIds(favoritesPath, ids); }
+}
+
+// --- Replay record parsing ---------------------------------------------------------------------
+
+// Parse a JSON number beginning at/after index i (skipping leading ws / ':' / ','); advances i.
+static double jsonNumberAt(const std::string& s, size_t& i) {
+    while (i < s.size() && (s[i] == ' ' || s[i] == '\t' || s[i] == ':' || s[i] == ',')) ++i;
+    size_t j = i;
+    while (j < s.size()) {
+        char c = s[j];
+        if ((c >= '0' && c <= '9') || c == '-' || c == '+' || c == '.' || c == 'e' || c == 'E') { ++j; continue; }
+        break;
+    }
+    double v = 0.0;
+    try { v = std::stod(s.substr(i, j - i)); } catch (...) { v = 0.0; }
+    i = j;
+    return v;
+}
+
+// Find `key` from `from`, then parse the following "[x,y]" into out. Returns false if not found.
+static bool jsonVec2After(const std::string& s, size_t from, const char* key, Vec2D<double>& out) {
+    size_t p = s.find(key, from);
+    if (p == std::string::npos) return false;
+    size_t b = s.find('[', p);
+    if (b == std::string::npos) return false;
+    size_t i = b + 1;
+    double x = jsonNumberAt(s, i);
+    while (i < s.size() && s[i] != ',') ++i;
+    if (i < s.size()) ++i;
+    double y = jsonNumberAt(s, i);
+    out = Vec2D<double>(x, y);
+    return true;
+}
+
+ReplayData loadGameRecord(const char* historyPath, long lineIndex) {
+    ReplayData rd;
+    std::ifstream ifs(historyPath, std::ios::in | std::ios::binary);
+    if (!ifs) return rd;
+
+    std::string line;
+    long idx = 0;
+    bool found = false;
+    while (std::getline(ifs, line)) {
+        if (idx == lineIndex) { found = true; break; }
+        ++idx;
+    }
+    if (!found || line.empty()) return rd;
+
+    // id (root)
+    {
+        size_t ip = line.find("\"id\":");
+        if (ip != std::string::npos) { size_t i = ip + 5; rd.id = (long)std::llround(jsonNumberAt(line, i)); }
+    }
+    // params
+    {
+        size_t pp = line.find("\"params\"");
+        size_t from = (pp == std::string::npos) ? 0 : pp;
+        Vec2D<double> g;
+        if (jsonVec2After(line, from, "\"gridDim\"", g))
+            rd.gridDim = Vec2D<int>((int)std::llround(g.x), (int)std::llround(g.y));
+        size_t bw = line.find("\"blockWidth\"", from);
+        if (bw != std::string::npos) { size_t i = bw + std::strlen("\"blockWidth\""); rd.blockWidth = jsonNumberAt(line, i); }
+        size_t br = line.find("\"ballRadius\"", from);
+        if (br != std::string::npos) { size_t i = br + std::strlen("\"ballRadius\""); rd.ballRadius = jsonNumberAt(line, i); }
+        Vec2D<double> bs;
+        if (jsonVec2After(line, from, "\"ballStartPos\"", bs)) rd.ballStart = bs;
+    }
+    // rounds (parse every "roundIndex" object in order)
+    int cells = std::max(1, rd.gridDim.x * rd.gridDim.y);
+    size_t pos = line.find("\"roundIndex\"");
+    while (pos != std::string::npos) {
+        size_t nextPos = line.find("\"roundIndex\"", pos + 1);
+        ReplayRound r;
+        { size_t i = pos + std::strlen("\"roundIndex\""); r.roundIndex = (int)std::llround(jsonNumberAt(line, i)); }
+        jsonVec2After(line, pos, "\"firedPos\"", r.firedPos);
+        jsonVec2After(line, pos, "\"firedDir\"", r.firedDir);
+        size_t bp = line.find("\"blocks\"", pos);
+        if (bp != std::string::npos) {
+            size_t lb = line.find('[', bp);
+            if (lb != std::string::npos) {
+                size_t i = lb + 1;
+                while (i < line.size()) {
+                    if (line[i] == ']') { ++i; break; }
+                    double dv = jsonNumberAt(line, i);
+                    long iv = (long)std::llround(dv);
+                    if (iv < 0) iv = 0;
+                    r.blocks.push_back((unsigned int)iv);
+                    while (i < line.size() && line[i] != ']' && line[i] != ',') ++i;
+                    if (i < line.size() && line[i] == ',') ++i;
+                }
+            }
+        }
+        if ((int)r.blocks.size() < cells) r.blocks.resize((size_t)cells, 0u);
+        rd.rounds.push_back(std::move(r));
+        pos = nextPos;
+    }
+
+    rd.ok = !rd.rounds.empty();
+    return rd;
 }

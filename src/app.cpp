@@ -55,7 +55,7 @@ Layout computeLayout(const Config& cfg, Vec2D<int> winDim) {
 void startNewGame(App& app, const Config& cfg) {
     // Finalize + append any existing log to the history store before overwriting it, using the OLD
     // game's score. No-op if there is no live log yet (first-ever game / already-archived game-over).
-    finalizeAndAppendHistory(cfg.gameLogPath, cfg.historyPath, app.game ? app.game->getScore() : 0);
+    finalizeAndAppendHistory(cfg.gameLogPath, cfg.historyPath, cfg.gameCounterPath, app.game ? app.game->getScore() : 0);
 
     app.game = std::make_unique<Game>(cfg.gridDim, cfg.blockWidth, cfg.ballRadius, cfg.ballStart);
     app.renderer = std::make_unique<Renderer>(*app.game);
@@ -114,4 +114,58 @@ bool tryRestoreFromLog(App& app, const Config& cfg) {
     // Mark game as started so Continue is enabled
     app.gameStarted = true;
     return true;
+}
+
+void openReplay(App& app, const Config& cfg, long lineIndex, long id) {
+    ReplayData rd = loadGameRecord(cfg.historyPath, lineIndex);
+    app.confirmOpenReplay = false;
+    if (!rd.ok || rd.rounds.empty()) return; // unreadable / no rounds: stay on History
+    app.replayData = std::move(rd);
+    app.replayId = id;
+    app.replayRound = 0;
+    // A separate Game/Renderer so a live run (app.game) is untouched.
+    app.replayGame = std::make_unique<Game>(app.replayData.gridDim, app.replayData.blockWidth,
+                                            app.replayData.ballRadius, app.replayData.ballStart);
+    app.replayRenderer = std::make_unique<Renderer>(*app.replayGame);
+    app.replayRenderer->setAimConstraints(cfg.aimMinPull, cfg.aimMinAngle);
+    app.replayNeedsApply = true;
+    app.replaySliderDragging = false;
+    app.screen = Screen::Replay;
+}
+
+void applyReplayRound(App& app) {
+    if (!app.replayGame || !app.replayRenderer || app.replayData.rounds.empty()) return;
+    int n = static_cast<int>(app.replayData.rounds.size());
+    int r = app.replayRound;
+    if (r < 0) r = 0; else if (r >= n) r = n - 1;
+    app.replayRound = r;
+
+    const ReplayRound& rr = app.replayData.rounds[static_cast<std::size_t>(r)];
+    Game& g = *app.replayGame;
+    g.setScore(rr.roundIndex + 1); // the block value-gradient depends on score, so match the round
+    const Vec2D<int>& dim = app.replayData.gridDim;
+    for (int y = 0; y < dim.y; ++y) {
+        for (int x = 0; x < dim.x; ++x) {
+            std::size_t idx = static_cast<std::size_t>(y) * static_cast<std::size_t>(dim.x) + static_cast<std::size_t>(x);
+            g.setBlock(x, y, idx < rr.blocks.size() ? rr.blocks[idx] : 0u);
+        }
+    }
+    g.setBallStartPos(rr.firedPos);
+
+    // Show the short aim ray only for rounds that were actually fired. Reuse the in-game aim
+    // indicator by supplying a pull of length 1 opposite the fired direction (>= aimMinPull, so the
+    // dotted ray renders along firedDir).
+    bool hasShot = !(rr.firedDir.x == 0.0 && rr.firedDir.y == 0.0);
+    Vec2D<double> mouseView = rr.firedPos - rr.firedDir;
+    app.replayRenderer->updateAimState(hasShot, rr.firedPos, mouseView, rr.firedDir);
+}
+
+void exitReplay(App& app) {
+    app.replayGame.reset();
+    app.replayRenderer.reset();
+    app.replayData = ReplayData{};
+    app.replayRound = 0;
+    app.confirmExitReplay = false;
+    app.replaySliderDragging = false;
+    app.screen = Screen::History;
 }

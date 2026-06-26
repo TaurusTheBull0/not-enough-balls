@@ -104,7 +104,7 @@ void checkGameOver(App& app, const Config& cfg) {
         app.gameStarted = false;
         app.screen = Screen::GameOver;
         // Add finished timestamp + final score to the log, then append it to the history store
-        finalizeAndAppendHistory(cfg.gameLogPath, cfg.historyPath, game->getScore());
+        finalizeAndAppendHistory(cfg.gameLogPath, cfg.historyPath, cfg.gameCounterPath, game->getScore());
     }
 }
 

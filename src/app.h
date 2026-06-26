@@ -21,7 +21,7 @@ inline constexpr double PI = 3.14159265358979323846;
 class Game;
 class Renderer;
 
-enum class Screen { MainMenu, InGame, Customization, Settings, GameOver, History };
+enum class Screen { MainMenu, InGame, Customization, Settings, GameOver, History, Replay };
 
 // Immutable-per-run configuration (was the block of constants at the top of main()).
 struct Config {
@@ -41,7 +41,9 @@ struct Config {
     double        minFastForwardFactor = 5.0;
     double        maxFastForwardFactor = 300.0;
     const char*   gameLogPath = "data/game.json";
-    const char*   historyPath = "data/history.jsonl"; // append-only NDJSON store of finished games
+    const char*   historyPath = "data/history.jsonl";      // append-only NDJSON store of finished games
+    const char*   gameCounterPath = "data/game_counter.txt"; // persistent monotonic game-id counter
+    const char*   favoritesPath = "data/favorites.txt";    // game ids pinned to the top of History
 };
 
 // Per-frame derived layout (was main()'s transform-recompute block). raylib-free: the caller
@@ -124,6 +126,35 @@ struct App {
     int   pressedHistoryHeader   = -1;             // -1 none, 0 = Ended At header, 1 = Score header
     bool  pressedHistoryBack     = false;          // small top-left back-button latch
 
+    // Replay viewer (a separate Game/Renderer so a live in-progress run is never disturbed).
+    std::unique_ptr<Game>     replayGame;
+    std::unique_ptr<Renderer> replayRenderer;
+    ReplayData replayData;                // parsed full record of the game being replayed
+    long  replayId          = 0;          // the game's stored id (shown in the UI)
+    int   replayRound       = 0;          // current round index [0, rounds-1]
+    bool  replayNeedsApply  = true;       // reseed blocks/ball/aim on the next render
+
+    // Open-replay confirm (raised from a History row click)
+    bool  confirmOpenReplay         = false;
+    bool  confirmOpenConsumeClick   = false;
+    long  pendingReplayLineIndex    = -1;
+    long  pendingReplayId           = 0;
+    int   pendingReplayScore        = 0;          // shown in the open-replay popup
+    std::string pendingReplayEndedAt;             // raw ISO-8601, shown in the popup
+    // Delete-game confirm (raised from a History row's delete button)
+    bool  confirmDeleteGame         = false;
+    bool  confirmDeleteConsumeClick = false;
+    long  pendingDeleteLineIndex    = -1;
+    long  pendingDeleteId           = 0;
+    // Exit-replay confirm (raised from the replay back button)
+    bool  confirmExitReplay         = false;
+    bool  confirmExitConsumeClick   = false;
+    int   pressedConfirmButton      = 0;  // shared latch for both modals (0 none, 1 cancel, 2 ok)
+    // Replay controls
+    bool  pressedReplayBack    = false;
+    int   pressedReplayArrow   = -1;      // -1 none, 0 left, 1 right
+    bool  replaySliderDragging = false;
+
     App();
     ~App();   // out-of-line (Game/Renderer complete in app.cpp)
 };
@@ -134,3 +165,15 @@ void startNewGame(App& app, const Config& cfg);
 // Attempt to restore a run from cfg.gameLogPath; on success builds Game/Renderer, seeds App,
 // and arms a one-shot auto-replay. Returns true if a continuable run was loaded.
 bool tryRestoreFromLog(App& app, const Config& cfg);
+
+// Open the replay viewer for the game at physical line `lineIndex` of the history store (`id` is
+// the game's stored id, shown to the user). Builds a separate replayGame/replayRenderer and moves
+// to Screen::Replay. No-op if the record can't be loaded.
+void openReplay(App& app, const Config& cfg, long lineIndex, long id);
+
+// Reseed replayGame to the current replayRound (blocks/ball/score) and point the replay aim ray
+// along that round's fired direction. Called when the round changes (replayNeedsApply).
+void applyReplayRound(App& app);
+
+// Tear down the replay viewer and return to the History screen.
+void exitReplay(App& app);

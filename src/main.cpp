@@ -40,6 +40,8 @@ int main()
     assets.hamburger = LoadTexture("assets/hamburger.png");
     assets.back      = LoadTexture("assets/back.png");
     assets.title     = LoadTexture("assets/title.png");
+    assets.favorite  = LoadTexture("assets/favorite.png");
+    assets.del       = LoadTexture("assets/delete.png");
 
     // Restore a saved run if present (no-op otherwise)
     (void)tryRestoreFromLog(app, cfg);
@@ -79,8 +81,8 @@ int main()
         }
 
         BeginDrawing();
-        if (app.screen == Screen::InGame) {
-            // In game: differentiate margins (BACKGROUND_COLOR_2) from grid (BACKGROUND_COLOR_1)
+        if (app.screen == Screen::InGame || app.screen == Screen::Replay) {
+            // In game / replay: differentiate margins (BACKGROUND_COLOR_2) from grid (BACKGROUND_COLOR_1)
             ClearBackground(BACKGROUND_COLOR_2);
             DrawRectangle(lo.gridX, lo.gridY, lo.gridW, lo.gridH, BACKGROUND_COLOR_1);
         } else {
@@ -94,6 +96,13 @@ int main()
             app.renderer->render();
         }
 
+        // Replay: a separate seeded Game/Renderer drawn as a static frame (blocks + ball + aim ray)
+        if (app.screen == Screen::Replay && app.replayGame && app.replayRenderer) {
+            if (app.replayNeedsApply) { applyReplayRound(app); app.replayNeedsApply = false; }
+            app.replayRenderer->setTransforms(lo.viewToWin, lo.winToView, lo.pxPerUnit, lo.marginLeft, lo.marginRight, lo.marginTop, lo.marginBottom);
+            app.replayRenderer->renderReplay();
+        }
+
         // Chrome: each self-guards on app.screen. Order preserved from the original loop, with
         // resetSpeedFlagsAtVolleyEnd kept exactly between the speed buttons and the back button.
         ui::drawGameOver(app, lo);
@@ -101,8 +110,9 @@ int main()
         gameplay::resetSpeedFlagsAtVolleyEnd(app);
         ui::drawInGameBackButton(app, cfg, assets, lo);
         ui::drawMainMenu(app, cfg, assets, lo);
-        ui::drawPlaceholder(app, lo);
+        ui::drawPlaceholder(app, assets, lo);
         ui::drawHistory(app, cfg, assets, lo);
+        ui::drawReplay(app, cfg, assets, lo);
 
         EndDrawing();
     }
@@ -112,6 +122,8 @@ int main()
     if (assets.hamburger.id != 0) UnloadTexture(assets.hamburger);
     if (assets.back.id != 0)      UnloadTexture(assets.back);
     if (assets.title.id != 0)     UnloadTexture(assets.title);
+    if (assets.favorite.id != 0)  UnloadTexture(assets.favorite);
+    if (assets.del.id != 0)       UnloadTexture(assets.del);
     CloseWindow();
     return 0;
 }

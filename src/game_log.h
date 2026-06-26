@@ -19,6 +19,16 @@ std::string makeISO8601UTC(std::time_t t);
 // shown only for Today. Falls back to the raw string if it can't be parsed.
 std::string formatHistoryTimestamp(const std::string& isoUtc, std::time_t now);
 
+// Full, human-readable absolute local date + time for a stored UTC ISO-8601 timestamp, e.g.
+// "June 25, 2026 at 3:42 PM". Falls back to the raw string if it can't be parsed.
+std::string formatHistoryTimestampFull(const std::string& isoUtc);
+
+// Next monotonic game id from a persistent counter file (the single source of truth for game
+// numbers). The counter is incremented and rewritten on every call. If the counter file is absent,
+// it is seeded ONCE from the current number of records in historyPath (so ids continue past any
+// pre-counter games), then issued purely from the counter thereafter. raylib-free.
+long nextGameId(const char* counterPath, const char* historyPath);
+
 // (Re)write the run-log header at `path` (truncates): {startedAt, params{...}, rounds:[]}.
 void writeGameLogHeader(const char* path, const Game& g);
 
@@ -32,13 +42,14 @@ void appendRoundSetup(const char* path, const Game& g, int roundIndex);
 // This marks that round as "fired" so a later restore knows a volley was in flight.
 void updateRoundFired(const char* path, const Vec2D<double>& firedDir);
 
-// Finalize the live run log at `path` (insert endedAt/finalScore into its root object), append it
-// as ONE NDJSON line to `historyPath`, then remove `path`. No-ops if `path` is absent (so the
-// first-ever new game and the post-game-over New Game append nothing). If the history append
-// fails, `path` is left intact so the run is not lost. `finalScore` is supplied by the caller so
-// this stays Game-agnostic. Replaces the old per-game data/log/<epoch>.json archival; the live log
-// vanishing (now via remove, formerly via rename) is what stops a finished run being restored.
-void finalizeAndAppendHistory(const char* path, const char* historyPath, int finalScore);
+// Finalize the live run log at `path` (insert id/endedAt/finalScore into its root object, the id
+// coming from the persistent counter at `counterPath`), append it as ONE NDJSON line to
+// `historyPath`, then remove `path`. No-ops if `path` is absent (so the first-ever new game and the
+// post-game-over New Game append nothing). If the history append fails, `path` is left intact so the
+// run is not lost. `finalScore` is supplied by the caller so this stays Game-agnostic. Replaces the
+// old per-game data/log/<epoch>.json archival; the live log vanishing (now via remove, formerly via
+// rename) is what stops a finished run being restored.
+void finalizeAndAppendHistory(const char* path, const char* historyPath, const char* counterPath, int finalScore);
 
 // Parsed result of an existing run log; the caller builds Game/Renderer from this.
 struct RestoreResult {
@@ -69,7 +80,9 @@ struct HistoryEntry {
     std::string endedAt;      // ISO-8601 UTC; fixed-width, so lexicographic order == chronological
     std::string startedAt;    // ISO-8601 UTC (captured for a future duration column)
     int         finalScore = 0;
-    long        lineIndex  = 0; // 0-based physical line in historyPath (stable replay key)
+    long        lineIndex  = 0; // 0-based physical line in historyPath (load/delete key)
+    long        id         = 0; // stable incrementing game id stored in the record (shown to user)
+    bool        favorite   = false; // pinned to the top (from the favorites file; see markFavorites)
 };
 
 // Load + project every finished game from the NDJSON store. Lines with no finalScore (corrupt) or
@@ -81,6 +94,40 @@ std::vector<HistoryEntry> loadHistory(const char* historyPath);
 // Max finalScore across `entries` (the player's best score), or 0 if empty.
 int historyBestScore(const std::vector<HistoryEntry>& entries);
 
-// Stable-sort in place. column: 0 = endedAt (chronological), 1 = finalScore (endedAt as tiebreak).
-// `descending` reverses the order.
+// Stable-sort in place. Favorites are ALWAYS pinned on top (regardless of `descending`); within the
+// favorite and non-favorite groups, column 0 = game id (== chronological), 1 = finalScore (id as
+// tiebreak), with `descending` reversing each group's order.
 void sortHistory(std::vector<HistoryEntry>& entries, int column, bool descending);
+
+// Set each entry's `favorite` from the favorites file (one game id per line). No-op if absent.
+void markFavorites(std::vector<HistoryEntry>& entries, const char* favoritesPath);
+
+// Toggle game `id` in the favorites file (add if absent, remove if present). Returns the new state.
+bool toggleFavorite(const char* favoritesPath, long id);
+
+// Delete the game at physical line `lineIndex` from the NDJSON store (rewrites it without that line)
+// and prune game `id` from the favorites file. raylib-free.
+void deleteGame(const char* historyPath, const char* favoritesPath, long lineIndex, long id);
+
+// --- Replay (full game reconstruction for the History replay viewer) ----------------------------
+// One logged round: the board the player faced, where the ball launched from, and the direction
+// they fired ([0,0] if that round was never fired, e.g. a final abandoned setup).
+struct ReplayRound {
+    int           roundIndex = 0;
+    Vec2D<double> firedPos;
+    Vec2D<double> firedDir{0.0, 0.0};
+    std::vector<unsigned int> blocks; // row-major grid the player faced this round
+};
+// A whole game's reconstructable state, parsed from one NDJSON record.
+struct ReplayData {
+    bool          ok = false;
+    long          id = 0;
+    Vec2D<int>    gridDim{7, 9};
+    double        blockWidth = 0.9;
+    double        ballRadius = 0.15;
+    Vec2D<double> ballStart{3.5, 0.15};
+    std::vector<ReplayRound> rounds;
+};
+// Read the record at physical line `lineIndex` of the NDJSON store and parse its params + ALL
+// rounds for replay. ok=false if the line is absent/garbled or has no rounds.
+ReplayData loadGameRecord(const char* historyPath, long lineIndex);
