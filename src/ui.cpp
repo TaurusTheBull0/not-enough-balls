@@ -125,8 +125,8 @@ void drawInGameBackButton(App& app, const Config& cfg, const Assets& assets, con
 
     // Size similar to speed buttons
     int cellPx = static_cast<int>(std::round(app.game->getBlockWidth() * lo.pxPerUnit));
-    const int btnSize = std::max(24, static_cast<int>(std::round(cellPx * 0.9)));
-    const int paddingX = 12; // from left edge of window
+    const int btnSize = std::max(14, static_cast<int>(std::round(cellPx * 0.54)));
+    const int paddingX = 30; // from left edge of window
     // Vertical center aligned with score (midway between window top and grid top)
     int gridTopY = lo.viewToWin(Vec2D<double>(0.0, static_cast<double>(cfg.gridDim.y))).y;
     int cy = static_cast<int>(std::round(gridTopY * 0.5));
@@ -180,15 +180,17 @@ void drawMainMenu(App& app, const Config& cfg, const Assets& assets, const Layou
     int titleY = lo.gridY + 20 + (int)std::lround(lo.pxPerUnit);
     drawShadowText(title, titleX, titleY, (float)titleSize, titleSpacing, WHITE, BLACK, 2, 2);
 
-    // Logo image centered directly above the text title
+    // Logo image centered directly above the text title.
+    // Multiplier calibrated to the wordmark's share of the canvas (~84% of height in
+    // the current title.png); retune if the asset's margins change.
     if (assets.title.id != 0) {
-        int targetH = std::max(16, (int)std::lround(titleSize * 2.3));
+        int targetH = std::max(16, (int)std::lround(titleSize * 1.6));
         float scale = (float)targetH / (float)assets.title.height;
         int dstW = (int)std::lround(assets.title.width * scale);
         int dstH = (int)std::lround(assets.title.height * scale);
         int gap = std::max(6, std::min((int)std::lround(lo.pxPerUnit * 0.25), 16));
         int dstX = (GetScreenWidth() - dstW) / 2;
-        int dstY = titleY - gap - dstH + (int)std::lround(lo.pxPerUnit * 0.25);
+        int dstY = titleY - gap - dstH - (int)std::lround(lo.pxPerUnit * 0.05);
         Rectangle src{ 0, 0, (float)assets.title.width, (float)assets.title.height };
         Rectangle dst{ (float)dstX, (float)dstY, (float)dstW, (float)dstH };
         DrawTexturePro(assets.title, src, dst, { 0, 0 }, 0.0f, WHITE);
@@ -524,7 +526,7 @@ void drawHistory(App& app, const Config& cfg, const Assets& assets, const Layout
     // Rows are tall (touch targets) on this mobile-style screen.
     int rowH    = std::max(40, (int)std::lround(ppu * 0.8));
     int actBtn  = std::max(18, (int)std::lround(rowH * 0.55));
-    int actGap  = std::max(6, (int)std::lround(ppu * 0.08));
+    int actGap  = std::max(12, (int)std::lround(ppu * 0.16));
     int delX    = listX + listW - innerPad - actBtn; // rightmost (delete)
     int favX    = delX - actGap - actBtn;            // favorite, left of delete
     int scoreRight = favX - std::max(18, (int)std::lround(ppu * 0.3)); // padding before the buttons
