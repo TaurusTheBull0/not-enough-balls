@@ -15,6 +15,8 @@ struct Assets {
     Texture2D title{};     // assets/title.png
     Texture2D favorite{};  // assets/favorite.png (History row: pin to top)
     Texture2D del{};       // assets/delete.png   (History row: delete game)
+    Texture2D exportIcon{};// assets/export.png   (History row: export game log). NOTE: `export` is a
+                           // reserved C++ keyword, so the field can't be named `export`.
 };
 
 // Background palette (formerly locals in main()).

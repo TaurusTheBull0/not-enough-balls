@@ -6,6 +6,12 @@ extern "C" __declspec(dllimport) int __stdcall FreeConsole(void);
 #include "renderer.h"   // main drives Renderer directly (app.renderer->...)
 #include "gameplay.h"
 #include "ui.h"
+#include <string>
+#include <filesystem>
+#include <system_error>
+#if defined(PLATFORM_ANDROID)
+#include "raymob.h"     // Raymob template: GetAndroidApp() -> struct android_app* (writable storage path)
+#endif
 
 // Entry point + per-frame dispatch loop. Everything substantive lives in the modules:
 //   app.*       config / session state / layout / restore + new-game lifecycle
@@ -24,13 +30,19 @@ int main()
     App app;
 
     // Window setup
+#if defined(PLATFORM_ANDROID)
+    SetConfigFlags(FLAG_MSAA_4X_HINT);                       // no resizable windows on Android
+#else
     SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT);
-    InitWindow(cfg.windowDim.x, cfg.windowDim.y, "Not Enough Balls");
+#endif
+    InitWindow(cfg.windowDim.x, cfg.windowDim.y, "Not Enough Balls");   // size is ignored on Android (fullscreen)
+#if !defined(PLATFORM_ANDROID)
     {
-        Image icon = LoadImage("assets/icon.png");
+        Image icon = LoadImage("assets/icon.png");           // desktop window icon; Android uses the manifest/mipmap
         if (icon.data != nullptr) SetWindowIcon(icon);
         UnloadImage(icon);
     }
+#endif
     SetTargetFPS(60);
 
     // Assets (textures require the GL context, so load after InitWindow and unload before close)
@@ -42,6 +54,24 @@ int main()
     assets.title     = LoadTexture("assets/title.png");
     assets.favorite  = LoadTexture("assets/favorite.png");
     assets.del       = LoadTexture("assets/delete.png");
+    assets.exportIcon= LoadTexture("assets/export.png");
+
+    // Resolve the writable data directory and ensure it exists BEFORE any save I/O. On desktop this is
+    // the repo-relative "data/" (behavior unchanged). On Android, the save files are written with plain
+    // std::ofstream (which bypasses raylib's asset manager and hits the real filesystem), so the four
+    // paths must point at the app-private internal storage -- the only writable location -- which
+    // Raymob's GetAndroidApp() exposes. Creating the directory is essential: game_log's writes silently
+    // no-op if it is missing, so saves would vanish without it.
+    {
+#if defined(PLATFORM_ANDROID)
+        std::string dataDir = std::string(GetAndroidApp()->activity->internalDataPath) + "/data";
+#else
+        std::string dataDir = "data";
+#endif
+        std::error_code ec;
+        std::filesystem::create_directories(dataDir, ec);    // no-op if it already exists; never throws
+        cfg.setDataDir(dataDir);
+    }
 
     // Restore a saved run if present (no-op otherwise)
     (void)tryRestoreFromLog(app, cfg);
@@ -50,12 +80,15 @@ int main()
     {
         Layout lo = computeLayout(cfg, Vec2D<int>(GetScreenWidth(), GetScreenHeight()));
 
-        // Minimize -> bounce to the main menu (soft pause), keeping the run intact
+#if !defined(PLATFORM_ANDROID)
+        // Minimize -> bounce to the main menu (soft pause), keeping the run intact. On Android raylib
+        // auto-pauses the render loop when the app is backgrounded, so the run is preserved without this.
         if (IsWindowMinimized() && app.screen == Screen::InGame) {
             app.screen = Screen::MainMenu;
             app.isAiming = false;
             app.sprintActive = false; // stop sprint, but keep fast-forward preference
         }
+#endif
 
         // Sample input once per frame so the raylib-free gameplay module never polls raylib.
         FrameInput in;
@@ -125,6 +158,7 @@ int main()
     if (assets.title.id != 0)     UnloadTexture(assets.title);
     if (assets.favorite.id != 0)  UnloadTexture(assets.favorite);
     if (assets.del.id != 0)       UnloadTexture(assets.del);
+    if (assets.exportIcon.id != 0) UnloadTexture(assets.exportIcon);
     CloseWindow();
     return 0;
 }

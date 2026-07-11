@@ -44,7 +44,7 @@ void handleAiming(App& app, const Config& cfg, const FrameInput& in) {
                 // (debug-scenario runs are ephemeral and never written to disk).
                 game->launchBall(app.ballDir);
                 if (!cfg.debugScenario.enabled)
-                    updateRoundFired(cfg.gameLogPath, app.ballDir);
+                    updateRoundFired(cfg.gameLogPath.c_str(), app.ballDir);
             }
         }
         app.isAiming = false;
@@ -109,7 +109,7 @@ void checkGameOver(App& app, const Config& cfg) {
         // Debug-scenario runs are ephemeral: never archive them (they must not pollute the store we
         // read scenarios from).
         if (!cfg.debugScenario.enabled)
-            finalizeAndAppendHistory(cfg.gameLogPath, cfg.historyPath, cfg.gameCounterPath, game->getScore());
+            finalizeAndAppendHistory(cfg.gameLogPath.c_str(), cfg.historyPath.c_str(), cfg.gameCounterPath.c_str(), game->getScore());
     }
 }
 
@@ -125,7 +125,7 @@ void maybeLogResolvedRound(App& app, const Config& cfg) {
         app.roundIndex = game->getScore() - 1; // round index of the freshly-readied round
         // Debug-scenario runs are ephemeral and never logged.
         if (!cfg.debugScenario.enabled)
-            appendRoundSetup(cfg.gameLogPath, *game, app.roundIndex);
+            appendRoundSetup(cfg.gameLogPath.c_str(), *game, app.roundIndex);
     }
     app.wasRowShiftAnimating = nowAnimating;
 }

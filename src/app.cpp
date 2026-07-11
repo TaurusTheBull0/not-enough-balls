@@ -12,6 +12,16 @@
 App::App() = default;
 App::~App() = default;
 
+// Re-root the four persistent-save paths under `dir`. Called once at startup from main() before any
+// file I/O, so on Android the paths point at the app-private writable directory and on desktop they
+// remain the repo-relative "data/...". See Config::setDataDir doc in app.h.
+void Config::setDataDir(const std::string& dir) {
+    gameLogPath     = dir + "/game.json";
+    historyPath     = dir + "/history.jsonl";
+    gameCounterPath = dir + "/game_counter.txt";
+    favoritesPath   = dir + "/favorites.txt";
+}
+
 Layout computeLayout(const Config& cfg, Vec2D<int> winDim) {
     Layout lo;
     lo.winDim = winDim;
@@ -59,7 +69,7 @@ void startNewGame(App& app, const Config& cfg) {
     // Skipped for debug-scenario runs: those are ephemeral and must never touch the save files (and
     // must not archive themselves into the very store we read scenarios from).
     if (!cfg.debugScenario.enabled)
-        finalizeAndAppendHistory(cfg.gameLogPath, cfg.historyPath, cfg.gameCounterPath, app.game ? app.game->getScore() : 0);
+        finalizeAndAppendHistory(cfg.gameLogPath.c_str(), cfg.historyPath.c_str(), cfg.gameCounterPath.c_str(), app.game ? app.game->getScore() : 0);
 
     app.game = std::make_unique<Game>(cfg.gridDim, cfg.blockWidth, cfg.ballRadius, cfg.ballStart);
     app.renderer = std::make_unique<Renderer>(*app.game);
@@ -80,8 +90,8 @@ void startNewGame(App& app, const Config& cfg) {
     app.roundIndex = 0;
     app.wasRowShiftAnimating = false;
     if (!cfg.debugScenario.enabled) {
-        writeGameLogHeader(cfg.gameLogPath, *app.game);
-        appendRoundSetup(cfg.gameLogPath, *app.game, app.roundIndex);
+        writeGameLogHeader(cfg.gameLogPath.c_str(), *app.game);
+        appendRoundSetup(cfg.gameLogPath.c_str(), *app.game, app.roundIndex);
     }
     // Starting a fresh game cancels any pending restore auto replay
     app.autoReplayPending = false;
@@ -94,7 +104,7 @@ void startNewGame(App& app, const Config& cfg) {
 }
 
 bool tryRestoreFromLog(App& app, const Config& cfg) {
-    RestoreResult r = parseRestoreLog(cfg.gameLogPath, cfg.gridDim, cfg.blockWidth, cfg.ballRadius, cfg.ballStart);
+    RestoreResult r = parseRestoreLog(cfg.gameLogPath.c_str(), cfg.gridDim, cfg.blockWidth, cfg.ballRadius, cfg.ballStart);
     if (!r.ok) return false;
 
     // Build game and renderer matching the logged params
@@ -135,15 +145,15 @@ bool applyDebugScenario(App& app, const Config& cfg) {
 
     // Map the requested game id ("#N") to its physical line in the append-only history store.
     long lineIndex = -1;
-    for (const HistoryEntry& e : loadHistory(cfg.historyPath)) {
+    for (const HistoryEntry& e : loadHistory(cfg.historyPath.c_str())) {
         if (e.id == ds.gameId) { lineIndex = e.lineIndex; break; }
     }
     if (lineIndex < 0) {
-        std::printf("[debug-scenario] game #%ld not found in %s\n", ds.gameId, cfg.historyPath);
+        std::printf("[debug-scenario] game #%ld not found in %s\n", ds.gameId, cfg.historyPath.c_str());
         return false;
     }
 
-    ReplayData rd = loadGameRecord(cfg.historyPath, lineIndex);
+    ReplayData rd = loadGameRecord(cfg.historyPath.c_str(), lineIndex);
     if (!rd.ok || rd.rounds.empty()) {
         std::printf("[debug-scenario] could not load a record for game #%ld\n", ds.gameId);
         return false;
@@ -194,7 +204,7 @@ bool applyDebugScenario(App& app, const Config& cfg) {
 }
 
 void openReplay(App& app, const Config& cfg, long lineIndex, long id) {
-    ReplayData rd = loadGameRecord(cfg.historyPath, lineIndex);
+    ReplayData rd = loadGameRecord(cfg.historyPath.c_str(), lineIndex);
     app.confirmOpenReplay = false;
     if (!rd.ok || rd.rounds.empty()) return; // unreadable / no rounds: stay on History
     app.replayData = std::move(rd);

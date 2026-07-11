@@ -1,8 +1,10 @@
 #include "ui.h"
 #include "game.h"
 #include "renderer.h"   // for app.renderer.reset() on Game Over
+#include "export_log.h" // exportGameRecord() for the History row's export button
 #include <algorithm>
 #include <cmath>
+#include <string>
 
 namespace ui {
 
@@ -436,8 +438,8 @@ static ModalResult drawConfirmModal(const Layout& lo, const std::vector<std::str
 // Reload the cached history list from disk: entries + favorite marks + best score, then re-sort with
 // the current column/direction. Does NOT touch scroll (callers decide whether to reset it).
 static void reloadHistory(App& app, const Config& cfg) {
-    app.historyEntries = loadHistory(cfg.historyPath);
-    markFavorites(app.historyEntries, cfg.favoritesPath);
+    app.historyEntries = loadHistory(cfg.historyPath.c_str());
+    markFavorites(app.historyEntries, cfg.favoritesPath.c_str());
     app.historyBest = historyBestScore(app.historyEntries);
     sortHistory(app.historyEntries, app.historySortColumn, app.historySortDescending);
 }
@@ -479,12 +481,6 @@ void drawHistory(App& app, const Config& cfg, const Assets& assets, const Layout
     int backX = pad;
     int backY = std::max(pad, (lo.gridY - bb) / 2);
     Rectangle backRect{ (float)backX, (float)backY, (float)bb, (float)bb };
-    if (assets.back.id != 0) {
-        Rectangle src{ 0, 0, (float)assets.back.width, (float)assets.back.height };
-        DrawTexturePro(assets.back, src, backRect, { 0, 0 }, 0.0f, WHITE);
-    } else {
-        drawShadowText("<", backX, backY, (float)bb, 1.0f, WHITE, BLACK, 1, 1);
-    }
     if (!modalUp) {
         if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(mp, backRect)) {
             app.pressedHistoryBack = true;
@@ -497,38 +493,17 @@ void drawHistory(App& app, const Config& cfg, const Assets& assets, const Layout
         }
     }
 
-    // Title (centered in the top bar)
-    {
-        const char* pageTitle = "History";
-        int   tfs = std::max(22, std::min((int)std::lround(ppu * 0.5), 64));
-        float tsp = std::max(1.0f, (float)tfs * 0.06f);
-        Vector2 tsz = MeasureTextEx(GetFontDefault(), pageTitle, (float)tfs, tsp);
-        int tx = (sw - (int)tsz.x) / 2;
-        int ty = backY + (bb - tfs) / 2;
-        drawShadowText(pageTitle, tx, ty, (float)tfs, tsp, WHITE, BLACK, 2, 2);
-    }
-
-    // Best score (right-aligned)
-    {
-        const char* bestLbl = TextFormat("Best: %d", app.historyBest);
-        int   bfs = std::max(16, std::min((int)std::lround(ppu * 0.34), 44));
-        float bsp = std::max(1.0f, (float)bfs * 0.06f);
-        Vector2 bsz = MeasureTextEx(GetFontDefault(), bestLbl, (float)bfs, bsp);
-        int bx = sw - pad - (int)bsz.x;
-        int by = backY + (bb - bfs) / 2;
-        drawShadowText(bestLbl, bx, by, (float)bfs, bsp, WHITE, BLACK, 1, 1);
-    }
-
     // --- Column headers (two clickable columns with sort triangles) ---
     int listX = pad;
     int listW = sw - 2 * pad;
-    // Per-row action buttons (favorite, delete) reserved on the right; the Score sits left of them.
-    // Rows are tall (touch targets) on this mobile-style screen.
+    // Per-row action buttons (favorite, export, delete) reserved on the right; the Score sits left of
+    // them. Rows are tall (touch targets) on this mobile-style screen.
     int rowH    = std::max(40, (int)std::lround(ppu * 0.8));
     int actBtn  = std::max(18, (int)std::lround(rowH * 0.55));
     int actGap  = std::max(12, (int)std::lround(ppu * 0.16));
     int delX    = listX + listW - innerPad - actBtn; // rightmost (delete)
-    int favX    = delX - actGap - actBtn;            // favorite, left of delete
+    int expX    = delX - actGap - actBtn;            // export, left of delete
+    int favX    = expX - actGap - actBtn;            // favorite, left of export
     int scoreRight = favX - std::max(18, (int)std::lround(ppu * 0.3)); // padding before the buttons
     int headerY = backY + bb + std::max(pad, (int)std::lround(ppu * 0.3));
     int headerH = std::max(24, (int)std::lround(ppu * 0.5));
@@ -540,27 +515,6 @@ void drawHistory(App& app, const Config& cfg, const Assets& assets, const Layout
     int splitX = listX + (int)std::lround(listW * 0.62);
     Rectangle endedHeader{ (float)listX, (float)headerY, (float)(splitX - listX), (float)headerH };
     Rectangle scoreHeader{ (float)splitX, (float)headerY, (float)(scoreRight - splitX), (float)headerH };
-
-    bool act0 = (app.historySortColumn == 0);
-    bool act1 = (app.historySortColumn == 1);
-
-    // Game (left-aligned label + trailing arrow) — sorts by game number (== chronological)
-    drawShadowText("Game", listX + innerPad, hy, (float)headFS, headSpacing,
-                   act0 ? WHITE : lblDim, BLACK, 1, 1);
-    Vector2 l0 = MeasureTextEx(GetFontDefault(), "Game", (float)headFS, headSpacing);
-    drawSortTri((float)(listX + innerPad) + l0.x + triS + 6.0f, triCy, triS,
-                act0 ? app.historySortDescending : true, act0 ? triActive : triDim);
-
-    // Score (right-aligned group: label then arrow at the far right)
-    {
-        const char* hdr = "Score";
-        Vector2 l1 = MeasureTextEx(GetFontDefault(), hdr, (float)headFS, headSpacing);
-        float tri1cx = (float)scoreRight - triS;
-        int   lbl1x = (int)(tri1cx - triS - 6.0f - l1.x);
-        drawShadowText(hdr, lbl1x, hy, (float)headFS, headSpacing, act1 ? WHITE : lblDim, BLACK, 1, 1);
-        drawSortTri(tri1cx, triCy, triS, act1 ? app.historySortDescending : true,
-                    act1 ? triActive : triDim);
-    }
 
     // Header click -> select column / toggle direction, then resort + reset scroll
     if (!modalUp && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
@@ -591,7 +545,54 @@ void drawHistory(App& app, const Config& cfg, const Assets& assets, const Layout
     int rowFS = std::max(14, std::min((int)std::lround(ppu * 0.30), 40));
     float rowSpacing = std::max(1.0f, (float)rowFS * 0.06f);
 
-    DrawRectangle(listX, listTop - 3, listW, 2, Color{ 70, 70, 70, 255 }); // separator under header
+    // Header chrome (back button, title, best score, sortable column headers, separator). Drawn AFTER
+    // the list so it cleanly masks any list overflow at the top: we clip the list by over-drawing the
+    // background instead of BeginScissorMode, whose GL scissor box lands ~50px too low on Android's
+    // immersive/cutout surface (raylib flips the scissor Y by GetScreenHeight(), shorter there than the
+    // real framebuffer) and would otherwise trim the top row.
+    auto drawHeaderChrome = [&]() {
+        if (assets.back.id != 0) {
+            Rectangle bsrc{ 0, 0, (float)assets.back.width, (float)assets.back.height };
+            DrawTexturePro(assets.back, bsrc, backRect, { 0, 0 }, 0.0f, WHITE);
+        } else {
+            drawShadowText("<", backX, backY, (float)bb, 1.0f, WHITE, BLACK, 1, 1);
+        }
+        {
+            const char* pageTitle = "History";
+            int   tfs = std::max(22, std::min((int)std::lround(ppu * 0.5), 64));
+            float tsp = std::max(1.0f, (float)tfs * 0.06f);
+            Vector2 tsz = MeasureTextEx(GetFontDefault(), pageTitle, (float)tfs, tsp);
+            int tx = (sw - (int)tsz.x) / 2;
+            int ty = backY + (bb - tfs) / 2;
+            drawShadowText(pageTitle, tx, ty, (float)tfs, tsp, WHITE, BLACK, 2, 2);
+        }
+        {
+            const char* bestLbl = TextFormat("Best: %d", app.historyBest);
+            int   bfs = std::max(16, std::min((int)std::lround(ppu * 0.34), 44));
+            float bsp = std::max(1.0f, (float)bfs * 0.06f);
+            Vector2 bsz = MeasureTextEx(GetFontDefault(), bestLbl, (float)bfs, bsp);
+            int bx = sw - pad - (int)bsz.x;
+            int by = backY + (bb - bfs) / 2;
+            drawShadowText(bestLbl, bx, by, (float)bfs, bsp, WHITE, BLACK, 1, 1);
+        }
+        bool a0 = (app.historySortColumn == 0);
+        bool a1 = (app.historySortColumn == 1);
+        drawShadowText("Game", listX + innerPad, hy, (float)headFS, headSpacing,
+                       a0 ? WHITE : lblDim, BLACK, 1, 1);
+        Vector2 l0 = MeasureTextEx(GetFontDefault(), "Game", (float)headFS, headSpacing);
+        drawSortTri((float)(listX + innerPad) + l0.x + triS + 6.0f, triCy, triS,
+                    a0 ? app.historySortDescending : true, a0 ? triActive : triDim);
+        {
+            const char* hdr = "Score";
+            Vector2 l1 = MeasureTextEx(GetFontDefault(), hdr, (float)headFS, headSpacing);
+            float tri1cx = (float)scoreRight - triS;
+            int   lbl1x = (int)(tri1cx - triS - 6.0f - l1.x);
+            drawShadowText(hdr, lbl1x, hy, (float)headFS, headSpacing, a1 ? WHITE : lblDim, BLACK, 1, 1);
+            drawSortTri(tri1cx, triCy, triS, a1 ? app.historySortDescending : true,
+                        a1 ? triActive : triDim);
+        }
+        DrawRectangle(listX, listTop - 3, listW, 2, Color{ 70, 70, 70, 255 }); // separator under header
+    };
 
     int   n = (int)app.historyEntries.size();
     float contentH = (float)n * (float)rowH;
@@ -621,8 +622,17 @@ void drawHistory(App& app, const Config& cfg, const Assets& assets, const Layout
                         if (mp.x >= (float)favX && mp.x < (float)(favX + actBtn)) {
                             // Favorite toggle: no confirmation; flip + re-pin in place, keeping scroll.
                             HistoryEntry& he = app.historyEntries[(size_t)row];
-                            he.favorite = toggleFavorite(cfg.favoritesPath, he.id);
+                            he.favorite = toggleFavorite(cfg.favoritesPath.c_str(), he.id);
                             sortHistory(app.historyEntries, app.historySortColumn, app.historySortDescending);
+                        } else if (mp.x >= (float)expX && mp.x < (float)(expX + actBtn)) {
+                            // Export: non-destructive, so fire immediately (like favorite) and toast the
+                            // result. Desktop writes exports/not_enough_balls_game_<id>.json; Android opens the
+                            // system save-location picker (see export_log.cpp).
+                            const HistoryEntry& he = app.historyEntries[(size_t)row];
+                            std::string msg;
+                            exportGameRecord(cfg.historyPath.c_str(), he.lineIndex, he.id, msg);
+                            app.historyToastMsg   = msg;
+                            app.historyToastUntil = GetTime() + 3.0;
                         } else if (mp.x >= (float)delX && mp.x < (float)(delX + actBtn)) {
                             // Delete: needs confirmation.
                             const HistoryEntry& he = app.historyEntries[(size_t)row];
@@ -649,7 +659,6 @@ void drawHistory(App& app, const Config& cfg, const Assets& assets, const Layout
     app.historyScroll = std::clamp(app.historyScroll, 0.0f, maxScroll);
 
     std::time_t nowT = std::time(nullptr); // anchor for the relative date shown in the Game column
-    BeginScissorMode(listX, listTop, listW, listH);
     if (n == 0) {
         const char* empt = "No games yet.";
         int   efs = std::max(16, std::min((int)std::lround(ppu * 0.4), 48));
@@ -676,10 +685,15 @@ void drawHistory(App& app, const Config& cfg, const Assets& assets, const Layout
             // the game is pinned; the delete icon is a constant colour.
             int byB = (int)ry + (rowH - actBtn) / 2;
             Color favTint = e.favorite ? Color{ 255, 200, 60, 255 } : Color{ 110, 110, 110, 255 };
+            Color expTint = Color{ 170, 190, 210, 255 }; // subtle cool grey, distinct from fav gold / del grey
             Color delTint = Color{ 190, 190, 190, 255 };
             if (assets.favorite.id != 0) {
                 Rectangle fs{ 0, 0, (float)assets.favorite.width, (float)assets.favorite.height };
                 DrawTexturePro(assets.favorite, fs, Rectangle{ (float)favX, (float)byB, (float)actBtn, (float)actBtn }, { 0, 0 }, 0.0f, favTint);
+            }
+            if (assets.exportIcon.id != 0) {
+                Rectangle es{ 0, 0, (float)assets.exportIcon.width, (float)assets.exportIcon.height };
+                DrawTexturePro(assets.exportIcon, es, Rectangle{ (float)expX, (float)byB, (float)actBtn, (float)actBtn }, { 0, 0 }, 0.0f, expTint);
             }
             if (assets.del.id != 0) {
                 Rectangle ds{ 0, 0, (float)assets.del.width, (float)assets.del.height };
@@ -687,7 +701,30 @@ void drawHistory(App& app, const Config& cfg, const Assets& assets, const Layout
             }
         }
     }
-    EndScissorMode();
+    // Clip the list by over-drawing the background outside it (Android-safe; see drawHeaderChrome),
+    // then lay the header chrome over the top so the first row can't bleed up under it.
+    DrawRectangle(0, listTop + listH, sw, sh - (listTop + listH), BACKGROUND_COLOR_1);
+    DrawRectangle(0, 0, sw, listTop, BACKGROUND_COLOR_1);
+    drawHeaderChrome();
+
+    // Transient status toast (e.g. the export-saved path) near the bottom of the list. This is the
+    // desktop feedback for the export button; on Android the SAF picker and a Java Toast are the real
+    // feedback, so it is merely cosmetic there.
+    if (!app.historyToastMsg.empty() && GetTime() < app.historyToastUntil) {
+        const char* msg = app.historyToastMsg.c_str();
+        int   tfs = std::max(14, std::min((int)std::lround(ppu * 0.28), 34));
+        float tsp = std::max(1.0f, (float)tfs * 0.06f);
+        Vector2 tsz = MeasureTextEx(GetFontDefault(), msg, (float)tfs, tsp);
+        int padX = std::max(10, (int)std::lround(ppu * 0.20));
+        int padY = std::max(6,  (int)std::lround(ppu * 0.12));
+        int boxW = (int)tsz.x + 2 * padX;
+        int boxH = (int)tsz.y + 2 * padY;
+        int boxX = std::max(pad, (sw - boxW) / 2);
+        int boxY = listTop + listH - boxH - std::max(8, (int)std::lround(ppu * 0.25));
+        DrawRectangleRounded(Rectangle{ (float)boxX, (float)boxY, (float)boxW, (float)boxH },
+                             0.4f, 8, Color{ 20, 20, 20, 220 });
+        drawShadowText(msg, boxX + padX, boxY + padY, (float)tfs, tsp, WHITE, BLACK, 1, 1);
+    }
 
     // Open-replay confirmation (raised by a row click). Drawn last so it overlays the list.
     if (app.confirmOpenReplay) {
@@ -711,7 +748,7 @@ void drawHistory(App& app, const Config& cfg, const Assets& assets, const Layout
         ModalResult res = drawConfirmModal(lo, lines, "Cancel", "Delete",
                                            app.pressedConfirmButton, app.confirmDeleteConsumeClick);
         if (res == ModalResult::Confirm) {
-            deleteGame(cfg.historyPath, cfg.favoritesPath, app.pendingDeleteLineIndex, app.pendingDeleteId);
+            deleteGame(cfg.historyPath.c_str(), cfg.favoritesPath.c_str(), app.pendingDeleteLineIndex, app.pendingDeleteId);
             app.confirmDeleteGame = false;
             reloadHistory(app, cfg); // recompute lineIndices after the line shift; keep scroll
         } else if (res == ModalResult::Cancel) {

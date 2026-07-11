@@ -9,6 +9,7 @@
 #include <memory>
 #include <functional>
 #include <vector>
+#include <string>
 #include "Vec2D.h"   // may define a `PI` macro; neutralized just below
 #include "game_log.h" // HistoryEntry + persistence API (raylib-free, like this header)
 
@@ -40,10 +41,15 @@ struct Config {
     double        ffPerScore = 0.02;
     double        minFastForwardFactor = 5.0;
     double        maxFastForwardFactor = 300.0;
-    const char*   gameLogPath = "data/game.json";
-    const char*   historyPath = "data/history.jsonl";      // append-only NDJSON store of finished games
-    const char*   gameCounterPath = "data/game_counter.txt"; // persistent monotonic game-id counter
-    const char*   favoritesPath = "data/favorites.txt";    // game ids pinned to the top of History
+    std::string   gameLogPath = "data/game.json";
+    std::string   historyPath = "data/history.jsonl";      // append-only NDJSON store of finished games
+    std::string   gameCounterPath = "data/game_counter.txt"; // persistent monotonic game-id counter
+    std::string   favoritesPath = "data/favorites.txt";    // game ids pinned to the top of History
+
+    // Re-root the four save paths above under `dir` (call once at startup, before any file I/O).
+    // Desktop passes "data" (paths unchanged); Android passes the app-private internal-storage dir
+    // (the only writable location). See main()'s PLATFORM_ANDROID branch and Config::setDataDir.
+    void setDataDir(const std::string& dir);
 
     // ── Debug scenario launcher (a permanent bug-investigation tool) ────────────────────────────
     // When `enabled`, starting a New Game loads a specific logged round from the history store
@@ -141,6 +147,11 @@ struct App {
     float historyDragAnchorScroll = 0.0f;
     int   pressedHistoryHeader   = -1;             // -1 none, 0 = Ended At header, 1 = Score header
     bool  pressedHistoryBack     = false;          // small top-left back-button latch
+    // Transient status toast on the History screen (e.g. the export-saved path). Shown until
+    // historyToastUntil (raylib GetTime() seconds); an empty message shows nothing. Written in
+    // ui.cpp (which has GetTime); app.h stays raylib-free -- it only stores the values.
+    std::string historyToastMsg;
+    double      historyToastUntil = 0.0;
 
     // Replay viewer (a separate Game/Renderer so a live in-progress run is never disturbed).
     std::unique_ptr<Game>     replayGame;
