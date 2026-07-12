@@ -146,7 +146,7 @@ int main()
             if (app.debugNeedsApply) { applyDebugRound(app, cfg); app.debugNeedsApply = false; }
             stepDebug(app, cfg, in.dt);
             app.debugRenderer->setTransforms(lo.viewToWin, lo.winToView, lo.pxPerUnit, lo.marginLeft, lo.marginRight, lo.marginTop, lo.marginBottom);
-            if (app.debugVolleyLive) app.debugRenderer->render();
+            if (app.debugVolleyLive) app.debugRenderer->render(/*drawScoreText=*/false);
             else                     app.debugRenderer->renderReplay();
             app.debugRenderer->drawTrajectory(app.debugTrajectory, Color{ 90, 220, 240, 200 }, 2.0f);
         }

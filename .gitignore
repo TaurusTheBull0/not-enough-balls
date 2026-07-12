@@ -5,6 +5,7 @@
 # Project content + the build/doc tooling.
 !/.gitignore
 !/src/
+!/tests/
 !/assets/
 !/data/
 !/Makefile
@@ -19,3 +20,4 @@
 *.dll
 *.dsym
 /NotEnoughBalls
+/tests/physics_audit

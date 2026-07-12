@@ -23,8 +23,10 @@ public:
     // Update any input-driven renderer state (aiming)
     void updateAimState(bool isAiming, const Vec2D<double>& aimAnchor, const Vec2D<double>& mouseView, const Vec2D<double>& ballDir);
 
-    // Perform the actual rendering (BeginDrawing()/EndDrawing() are handled by caller)
-    void render();
+    // Perform the actual rendering (BeginDrawing()/EndDrawing() are handled by caller).
+    // drawScoreText=false suppresses the centered score HUD — the Debug page shows the score in its
+    // own data panel and the centered text would otherwise collide with the "Debug" title.
+    void render(bool drawScoreText = true);
 
     // Draw a STATIC replay frame: blocks + the resting ball + the short aim ray only (no score
     // text, in-flight balls, particles, or spawn counter). The aim ray is shown iff a prior

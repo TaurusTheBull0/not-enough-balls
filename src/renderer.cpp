@@ -112,11 +112,11 @@ void Renderer::updateAimState(bool isAiming_, const Vec2D<double>& aimAnchor_, c
     ballDir = ballDir_;
 }
 
-void Renderer::render() {
+void Renderer::render(bool drawScoreText) {
     // Draw background and grid fill handled by caller in main; draw layers inside grid here
     drawBlocks();
     drawAimIndicator();
-    drawScore();
+    if (drawScoreText) drawScore();
     drawBalls();
 }
 

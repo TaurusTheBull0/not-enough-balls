@@ -34,17 +34,25 @@ bool ballBlockCollision(
     hitDir = Vec2D<double>(0,0);
     hitTime = 0.0;
 
-    // Return if block is behind ball (use normalized direction)
-    if ((P.y < C.y - (w / 2) && U.y < 0) ||
-        (P.x < C.x - (w / 2) && U.x < 0) ||
-        (P.y > C.y + (w / 2) && U.y > 0) ||
-        (P.x > C.x + (w / 2) && U.x > 0)) {
+    // Return if block is behind ball (use normalized direction). Reject only
+    // when the ball's DISC lies wholly beyond the block's expanded extent
+    // (w/2 + r) on an axis it is moving away along -- only then is future
+    // contact impossible. Rejecting on the bare half-width here wrongly culled
+    // grazing corner hits from the r-wide band beside a face: a ball sliding
+    // nearly parallel to a face, drifting slightly away from it, phased
+    // straight through the block's corner.
+    const double h = w / 2 + r;
+    if ((P.y <= C.y - h && U.y < 0) ||
+        (P.x <= C.x - h && U.x < 0) ||
+        (P.y >= C.y + h && U.y > 0) ||
+        (P.x >= C.x + h && U.x > 0)) {
         return false;
     }
 
     if (U.x == 0) { // Trivial vertical trajectory
         if (std::abs(P.x - C.x) < w / 2 + r) {
             if (P.y < C.y) {
+                if (U.y <= 0) return false; // below the block moving away: no contact
                 if (P.x - C.x > w / 2) { // c1
                     double a = (P.x - (C.x + w / 2)) / r;
                     hitPos = Vec2D<double>(P.x, (C.y - w / 2) - std::sqrt(r * r - (P.x - (C.x + w / 2)) * (P.x - (C.x + w / 2))));
@@ -67,6 +75,7 @@ bool ballBlockCollision(
                 }
             }
             else {
+                if (U.y >= 0) return false; // above the block moving away: no contact
                 if (P.x - C.x < -w / 2) { // c3
                     double a = (P.x - (C.x - w / 2)) / r;
                     hitPos = Vec2D<double>(P.x, (C.y + w / 2) + std::sqrt(r * r - (P.x - (C.x - w / 2)) * (P.x - (C.x - w / 2))));
@@ -93,6 +102,7 @@ bool ballBlockCollision(
     else if (U.y == 0) { // Trivial horizontal trajectory
         if (std::abs(P.y - C.y) < w / 2 + r) {
             if (P.x > C.x) {
+                if (U.x >= 0) return false; // right of the block moving away: no contact
                 if (P.y - C.y < -w / 2) { // c1
                     double a = (P.y - (C.y - w / 2)) / r;
                     hitPos = Vec2D<double>((C.x + w / 2) + std::sqrt(r * r - (P.y - (C.y - w / 2)) * (P.y - (C.y - w / 2))), P.y);
@@ -115,6 +125,7 @@ bool ballBlockCollision(
                 }
             }
             else {
+                if (U.x <= 0) return false; // left of the block moving away: no contact
                 if (P.y - C.y < -w / 2) { // c2
                     double a = (P.y - (C.y - w / 2)) / r;
                     hitPos = Vec2D<double>((C.x - w / 2) - std::sqrt(r * r - (P.y - (C.y - w / 2)) * (P.y - (C.y - w / 2))), P.y);
@@ -190,23 +201,33 @@ bool ballBlockCollision(
         // of radius r about the corner, parameterised by distance t along the unit
         // direction U:  |(P - corner) + t*U|^2 = r^2  =>
         //   t^2 + 2(D.U) t + (|D|^2 - r^2) = 0,   D = P - corner.
-        // We then pick the nearer FORWARD contact (smallest t >= 0) and reflect U
-        // about the true contact normal. This replaces the previous x-space closed
-        // form, which (a) selected the root by sign(U.x) -- ill-conditioned for
-        // near-vertical shots, so a corner graze could pick the FAR contact and
-        // reflect the ball back through the block -- and (b) used an unguarded
-        // sqrt(r*r - a*a) that could go NaN on grazing hits. Working in distance
-        // space has no m = U.y/U.x blow-up and no corner-arc sqrt at all.
+        // Only an ENTERING contact counts: from outside the circle that is the
+        // smaller root, and it must lie ahead (t >= 0). The EXITING root is never
+        // a collision -- accepting it (the old "fall back to tFar" did) re-reflects
+        // a ball resting exactly ON the circle right after a corner bounce, kicking
+        // it back INTO the block. A ball already overlapping the circle (boundary
+        // states, adjacent-block corner overlap) bounces immediately at t=0 if
+        // approaching the corner, and is left alone if separating. This replaces
+        // the previous x-space closed form, which (a) selected the root by
+        // sign(U.x) -- ill-conditioned for near-vertical shots, so a corner graze
+        // could pick the FAR contact and reflect the ball back through the block --
+        // and (b) used an unguarded sqrt(r*r - a*a) that could go NaN on grazing
+        // hits. Working in distance space has no m = U.y/U.x blow-up and no
+        // corner-arc sqrt at all.
         auto check_corner = [&](double bx, double by, bool /*invert*/, bool& checked) -> bool {
             Vec2D<double> D(P.x - bx, P.y - by);
             double dDotU = D.x*U.x + D.y*U.y;
-            double disc = dDotU*dDotU - (D.x*D.x + D.y*D.y) + r*r;
+            double d2 = D.x*D.x + D.y*D.y;
+            double disc = dDotU*dDotU - d2 + r*r;
             if (disc < 0.0) return false;                  // ray misses the corner circle
-            double sq = std::sqrt(disc);
-            double tNear = -dDotU - sq;                    // nearer intersection along +U
-            double tFar  = -dDotU + sq;
-            double t = (tNear >= 0.0) ? tNear : tFar;      // first contact the ball reaches
-            if (t < 0.0) return false;                     // both contacts behind the ball
+            double t;
+            if (d2 >= r*r) {                               // outside (or exactly on) the circle
+                t = -dDotU - std::sqrt(disc);              // entering intersection only
+                if (t < 0.0) return false;                 // entry behind ball (incl. on-circle separating)
+            } else {                                       // already overlapping the circle
+                if (dDotU >= 0.0) return false;            // separating: let it escape, no bounce
+                t = 0.0;                                   // approaching: bounce right here
+            }
             Vec2D<double> contact(P.x + U.x*t, P.y + U.y*t);
             // Outward normal at contact (corner -> ball centre); reflect U about it.
             Vec2D<double> n(contact.x - bx, contact.y - by);
@@ -214,6 +235,7 @@ bool ballBlockCollision(
             if (nlen <= 0.0) return false;                 // degenerate: centre on the corner
             n.x /= nlen; n.y /= nlen;
             double uDotN = U.x*n.x + U.y*n.y;
+            if (uDotN >= 0.0) return false;                // exact tangent graze: no bounce
             hitPos = contact;
             hitDir = Vec2D<double>(U.x - 2.0*uDotN*n.x, U.y - 2.0*uDotN*n.y);
             hitTime = std::hypot(hitPos.x - P.x, hitPos.y - P.y);
