@@ -31,6 +31,10 @@ public:
     // updateAimState(true, ...) set an aiming direction (the round's fired direction).
     void renderReplay();
 
+    // Draw a computed trajectory as a polyline (startPos -> each Collision impact) with a dot at
+    // each impact, in the current view->window transform. Used by the Debug page's path overlay.
+    void drawTrajectory(const Path& path, Color color, float thickness);
+
     // Set constraints coming from main (min pull / min angle)
     void setAimConstraints(double minPull, double minAngle) { aimMinPull = minPull; aimMinAngle = minAngle; }
 

@@ -4,7 +4,7 @@
 //
 // A game is already exactly one JSON line in data/history.jsonl, so exporting is verbatim: read the
 // raw line at its physical `lineIndex` and write it back out unchanged (the exported file is
-// byte-identical to the store line, so it round-trips into Config::debugScenario).
+// byte-identical to the store line, so it round-trips into the Debug page, Config::debugSourcePath).
 //
 // Behaviour is platform-specific (see export_log.cpp):
 //   Desktop: writes "exports/not_enough_balls_game_<id>.json" next to the run (created on demand), returning

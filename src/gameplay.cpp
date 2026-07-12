@@ -40,11 +40,9 @@ void handleAiming(App& app, const Config& cfg, const FrameInput& in) {
             double angleFromHorizontal = std::atan2(std::abs(newDir.y), std::abs(newDir.x));
             const double minY = std::sin(cfg.aimMinAngle);
             if (newDir.y >= minY && angleFromHorizontal >= cfg.aimMinAngle) {
-                // Launch volley and record the shot direction into the current round's entry
-                // (debug-scenario runs are ephemeral and never written to disk).
+                // Launch volley and record the shot direction into the current round's entry.
                 game->launchBall(app.ballDir);
-                if (!cfg.debugScenario.enabled)
-                    updateRoundFired(cfg.gameLogPath.c_str(), app.ballDir);
+                updateRoundFired(cfg.gameLogPath.c_str(), app.ballDir);
             }
         }
         app.isAiming = false;
@@ -106,10 +104,7 @@ void checkGameOver(App& app, const Config& cfg) {
         app.gameStarted = false;
         app.screen = Screen::GameOver;
         // Add finished timestamp + final score to the log, then append it to the history store.
-        // Debug-scenario runs are ephemeral: never archive them (they must not pollute the store we
-        // read scenarios from).
-        if (!cfg.debugScenario.enabled)
-            finalizeAndAppendHistory(cfg.gameLogPath.c_str(), cfg.historyPath.c_str(), cfg.gameCounterPath.c_str(), game->getScore());
+        finalizeAndAppendHistory(cfg.gameLogPath.c_str(), cfg.historyPath.c_str(), cfg.gameCounterPath.c_str(), game->getScore());
     }
 }
 
@@ -123,9 +118,7 @@ void maybeLogResolvedRound(App& app, const Config& cfg) {
     if (app.wasRowShiftAnimating && !nowAnimating && !game->isGameOver()) {
         // Row shift just committed -> blocks now hold the new resolved board.
         app.roundIndex = game->getScore() - 1; // round index of the freshly-readied round
-        // Debug-scenario runs are ephemeral and never logged.
-        if (!cfg.debugScenario.enabled)
-            appendRoundSetup(cfg.gameLogPath.c_str(), *game, app.roundIndex);
+        appendRoundSetup(cfg.gameLogPath.c_str(), *game, app.roundIndex);
     }
     app.wasRowShiftAnimating = nowAnimating;
 }

@@ -127,6 +127,18 @@ void Renderer::renderReplay() {
     drawAimIndicator();
 }
 
+void Renderer::drawTrajectory(const Path& path, Color color, float thickness) {
+    // Polyline from the launch point through each reflected impact, plus a dot at each impact so
+    // corner/edge hits are easy to spot. Empty path (unfired round) => nothing drawn.
+    Vec2D<int> prev = viewToWin(path.startPos);
+    for (const Collision& c : path.collisions) {
+        Vec2D<int> cur = viewToWin(c.pos);
+        DrawLineEx({ (float)prev.x, (float)prev.y }, { (float)cur.x, (float)cur.y }, thickness, color);
+        DrawCircle(cur.x, cur.y, std::max(2.0f, thickness * 1.3f), color);
+        prev = cur;
+    }
+}
+
 void Renderer::drawScore() {
     // Draw the current score centered; scale with pxPerUnit and shift with grid top when centered
     const double cellPx = game.getBlockWidth() * pxPerUnit;

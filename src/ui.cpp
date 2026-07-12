@@ -157,20 +157,6 @@ void drawInGameBackButton(App& app, const Config& cfg, const Assets& assets, con
     }
 }
 
-void drawDebugIndicator(App& app, const Config& cfg, const Layout& lo) {
-    if (!(app.screen == Screen::InGame && cfg.debugScenario.enabled)) return;
-    const Config::DebugScenario& ds = cfg.debugScenario;
-    const char* label = ds.autoFire
-        ? TextFormat("DEBUG  Game #%ld  R%d", ds.gameId, ds.round)
-        : TextFormat("DEBUG  Game #%ld  R%d  (manual aim)", ds.gameId, ds.round);
-    int fontSize = std::max(14, (int)std::lround(lo.pxPerUnit * 0.32));
-    float spacing = std::max(1.0f, (float)fontSize * 0.06f);
-    Vector2 sz = MeasureTextEx(GetFontDefault(), label, (float)fontSize, spacing);
-    int x = (GetScreenWidth() - (int)sz.x) / 2;                 // top-centre, above the score
-    int y = std::max(4, (int)std::lround(lo.pxPerUnit * 0.15));
-    drawShadowText(label, x, y, (float)fontSize, spacing, Color{ 255, 200, 60, 255 }, BLACK, 2, 2);
-}
-
 void drawMainMenu(App& app, const Config& cfg, const Assets& assets, const Layout& lo) {
     if (app.screen != Screen::MainMenu) return;
 
@@ -204,14 +190,20 @@ void drawMainMenu(App& app, const Config& cfg, const Assets& assets, const Layou
     int btnH = std::max(36, std::min((int)std::lround(cellPx * 0.95), 112));
     int spacing = std::max(12, std::min((int)std::lround(cellPx * 0.4), 48));
     int btnW = std::min(std::max(240, (int)std::lround(lo.pxPerUnit * 4.0)), GetScreenWidth() - 80);
-    int totalH = 5 * btnH + 4 * spacing;
+    // One extra button on desktop only: the Debug page. Android drops it (the i==5 dispatch is #if'd
+    // out below), so numButtons stays 5 there and the layout re-centres for 5.
+    int numButtons = 5;
+#if !defined(PLATFORM_ANDROID)
+    numButtons = 6;
+#endif
+    int totalH = numButtons * btnH + (numButtons - 1) * spacing;
     int startY = (GetScreenHeight() - totalH) / 2;
     startY += (int)std::lround(lo.pxPerUnit); // move buttons down by one view unit
     int cx = (GetScreenWidth() - btnW) / 2;
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i < numButtons; ++i) {
         const char* resumeLabel = (app.gameStarted && app.game)
             ? TextFormat("Resume (%d)", app.game->getScore()) : "Resume";
-        const char* label = (i == 0) ? resumeLabel : (i == 1) ? "New Game" : (i == 2) ? "History" : (i == 3) ? "Customization" : "Settings";
+        const char* label = (i == 0) ? resumeLabel : (i == 1) ? "New Game" : (i == 2) ? "History" : (i == 3) ? "Customization" : (i == 4) ? "Settings" : "Debug";
         bool enabled = (i == 0) ? app.gameStarted : true;
         int y = startY + i * (btnH + spacing);
         Rectangle r{ (float)cx, (float)y, (float)btnW, (float)btnH };
@@ -248,6 +240,10 @@ void drawMainMenu(App& app, const Config& cfg, const Assets& assets, const Layou
                     app.screen = Screen::Customization;
                 } else if (i == 4) {
                     app.screen = Screen::Settings;
+#if !defined(PLATFORM_ANDROID)
+                } else if (i == 5) {
+                    openDebug(app, cfg); // desktop-only Debug page (reads cfg.debugSourcePath)
+#endif
                 }
             }
             if (app.pressedMainMenuIndex == i) app.pressedMainMenuIndex = -1;
@@ -884,6 +880,199 @@ void drawReplay(App& app, const Config& cfg, const Assets& assets, const Layout&
         if (res == ModalResult::Confirm) exitReplay(app);
         else if (res == ModalResult::Cancel) app.confirmExitReplay = false;
     }
+}
+
+void drawDebug(App& app, const Config& cfg, const Assets& assets, const Layout& lo) {
+    if (app.screen != Screen::Debug) return;
+
+    const int    sw  = GetScreenWidth();
+    const int    sh  = GetScreenHeight();
+    const double ppu = lo.pxPerUnit;
+    const int    pad = std::max(12, (int)std::lround(ppu * 0.25));
+    const int    n   = (int)app.debugData.rounds.size();
+    Vector2 mp = GetMousePosition();
+
+    int cur = app.debugRound;
+    if (n > 0) { if (cur < 0) cur = 0; else if (cur > n - 1) cur = n - 1; }
+
+    // --- Top bar: small back.png (left) + "Debug" (center). Back -> straight to the main menu. ---
+    int bb    = std::max(28, (int)std::lround(ppu * 0.6));
+    int backX = pad;
+    int backY = std::max(pad, (lo.gridY - bb) / 2);
+    Rectangle backRect{ (float)backX, (float)backY, (float)bb, (float)bb };
+    if (assets.back.id != 0) {
+        Rectangle src{ 0, 0, (float)assets.back.width, (float)assets.back.height };
+        DrawTexturePro(assets.back, src, backRect, { 0, 0 }, 0.0f, WHITE);
+    } else {
+        drawShadowText("<", backX, backY, (float)bb, 1.0f, WHITE, BLACK, 1, 1);
+    }
+    {
+        const char* t = "Debug";
+        int   tfs = std::max(20, std::min((int)std::lround(ppu * 0.45), 56));
+        float tsp = std::max(1.0f, (float)tfs * 0.06f);
+        Vector2 tsz = MeasureTextEx(GetFontDefault(), t, (float)tfs, tsp);
+        drawShadowText(t, (sw - (int)tsz.x) / 2, backY + (bb - tfs) / 2, (float)tfs, tsp, WHITE, BLACK, 2, 2);
+    }
+    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(mp, backRect))
+        app.pressedDebugBack = true;
+    if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) {
+        if (app.pressedDebugBack && CheckCollisionPointRec(mp, backRect)) { exitDebug(app); return; }
+        app.pressedDebugBack = false;
+    }
+
+    // --- File-error state: no record loaded; show the reason + a hint, nothing else. ---
+    if (!app.debugData.ok || n == 0) {
+        const char* msg = app.debugFileError.empty() ? "No debug file loaded." : app.debugFileError.c_str();
+        int   efs = std::max(16, std::min((int)std::lround(ppu * 0.34), 40));
+        float esp = std::max(1.0f, (float)efs * 0.06f);
+        Vector2 esz = MeasureTextEx(GetFontDefault(), msg, (float)efs, esp);
+        drawShadowText(msg, (sw - (int)esz.x) / 2, sh / 2 - efs, (float)efs, esp, Color{ 240, 120, 120, 255 }, BLACK, 1, 1);
+        const char* hint = "Point Config::debugSourcePath at an exported game (e.g. exports/not_enough_balls_game_<id>.json).";
+        int   hfs = std::max(12, std::min((int)std::lround(ppu * 0.22), 26));
+        float hsp = std::max(1.0f, (float)hfs * 0.06f);
+        Vector2 hsz = MeasureTextEx(GetFontDefault(), hint, (float)hfs, hsp);
+        drawShadowText(hint, (sw - (int)hsz.x) / 2, sh / 2 + efs / 2, (float)hfs, hsp, Color{ 180, 180, 180, 255 }, BLACK, 1, 1);
+        return;
+    }
+
+    const ReplayRound& rr = app.debugData.rounds[(size_t)cur];
+    bool hasShot = !(rr.firedDir.x == 0.0 && rr.firedDir.y == 0.0);
+
+    // --- Data readout panel (top-left, below the bar; translucent so it stays legible over blocks) ---
+    {
+        double ang = hasShot ? std::atan2(rr.firedDir.y, rr.firedDir.x) * 180.0 / PI : 0.0;
+        int liveBalls = app.debugGame ? (int)app.debugGame->getActiveBalls().size() : 0;
+        int blocksLeft = 0;
+        if (app.debugGame) for (unsigned int v : app.debugGame->getBlocks()) if (v != 0) ++blocksLeft;
+        const char* state = app.debugPlaying ? "PLAYING" : (app.debugVolleyLive ? "PAUSED" : "READY");
+        std::string l0 = TextFormat("Game #%ld   round %d/%d   score %d   %s", app.debugData.id, cur + 1, n, rr.roundIndex + 1, state);
+        std::string l1 = hasShot
+            ? std::string(TextFormat("pos (%.3f, %.3f)   dir (%.4f, %.4f)  %.1f deg", rr.firedPos.x, rr.firedPos.y, rr.firedDir.x, rr.firedDir.y, ang))
+            : std::string(TextFormat("pos (%.3f, %.3f)   dir: unfired setup round", rr.firedPos.x, rr.firedPos.y));
+        std::string l2 = TextFormat("path bounces %d   blocks left %d   live balls %d", (int)app.debugTrajectory.collisions.size(), blocksLeft, liveBalls);
+        const std::string* lines[3] = { &l0, &l1, &l2 };
+        int dfs = std::max(12, std::min((int)std::lround(ppu * 0.2), 24));
+        float dsp = std::max(1.0f, (float)dfs * 0.06f);
+        float wmax = 0.0f;
+        for (auto* s : lines) { Vector2 z = MeasureTextEx(GetFontDefault(), s->c_str(), (float)dfs, dsp); if (z.x > wmax) wmax = z.x; }
+        int dataY = backY + bb + std::max(4, (int)std::lround(ppu * 0.08));
+        DrawRectangle(pad - 4, dataY - 4, (int)wmax + 12, 3 * (dfs + 4) + 6, Color{ 18, 18, 18, 160 });
+        int yy = dataY;
+        for (auto* s : lines) { drawShadowText(s->c_str(), pad, yy, (float)dfs, dsp, Color{ 215, 215, 215, 255 }, BLACK, 1, 1); yy += dfs + 4; }
+    }
+
+    // --- Bottom region: play/pause (top) + round label + round slider with prev/next arrows ---
+    int gridBottom = lo.gridY + lo.gridH;
+    int region   = std::max(1, sh - gridBottom);
+    int playCY   = gridBottom + (int)(region * 0.28);
+    int labelCY  = gridBottom + (int)(region * 0.52);
+    int sliderCY = gridBottom + (int)(region * 0.74);
+    int arrowW   = std::max(26, (int)std::lround(ppu * 0.5));
+    int trackX   = pad + arrowW + 12;
+    int trackRight = sw - pad - arrowW - 12;
+    int trackW   = std::max(1, trackRight - trackX);
+
+    // Play / pause button (icon reflects the run state; dimmed for an unfired setup round).
+    int playSz = std::max(32, (int)std::lround(ppu * 0.72));
+    Rectangle playRect{ (float)((sw - playSz) / 2), (float)(playCY - playSz / 2), (float)playSz, (float)playSz };
+    {
+        Texture2D icon = app.debugPlaying ? assets.pause : assets.play;
+        Color tint = !hasShot ? Color{ 90,90,90,255 }
+                              : (CheckCollisionPointRec(mp, playRect) ? Color{ 230,230,230,255 } : WHITE);
+        if (icon.id != 0) {
+            Rectangle src{ 0,0,(float)icon.width,(float)icon.height };
+            DrawTexturePro(icon, src, playRect, { 0,0 }, 0.0f, tint);
+        } else if (app.debugPlaying) { // pause fallback: two bars
+            float bw = playSz * 0.16f, gap = playSz * 0.12f, h = playSz * 0.5f;
+            float cy = playRect.y + (playSz - h) * 0.5f, cx = playRect.x + playSz * 0.5f;
+            DrawRectangle((int)(cx - gap - bw), (int)cy, (int)bw, (int)h, tint);
+            DrawRectangle((int)(cx + gap),      (int)cy, (int)bw, (int)h, tint);
+        } else {                       // play fallback: right-pointing triangle
+            float s = playSz * 0.26f, cx = playRect.x + playSz * 0.52f, cy = playRect.y + playSz * 0.5f;
+            DrawTriangle(Vector2{ cx - s, cy - s }, Vector2{ cx - s, cy + s }, Vector2{ cx + s, cy }, tint);
+        }
+    }
+
+    // "round X / N" label between the play button and the slider.
+    {
+        const char* lbl = TextFormat("round %d / %d", cur + 1, n);
+        int   lfs = std::max(16, std::min((int)std::lround(ppu * 0.34), 44));
+        float lsp = std::max(1.0f, (float)lfs * 0.06f);
+        Vector2 lsz = MeasureTextEx(GetFontDefault(), lbl, (float)lfs, lsp);
+        drawShadowText(lbl, (sw - (int)lsz.x) / 2, labelCY - (int)lsz.y / 2, (float)lfs, lsp, WHITE, BLACK, 2, 2);
+    }
+
+    // Track + handle
+    int trackThk = std::max(3, (int)std::lround(ppu * 0.04));
+    DrawRectangle(trackX, sliderCY - trackThk / 2, trackW, trackThk, Color{ 90, 90, 90, 255 });
+    float frac = (n > 1) ? (float)cur / (float)(n - 1) : 0.0f;
+    int handleX = trackX + (int)std::lround(frac * trackW);
+    int handleR = std::max(8, (int)std::lround(ppu * 0.16));
+    DrawCircle(handleX, sliderCY, (float)handleR, WHITE);
+    DrawCircle(handleX, sliderCY, (float)handleR * 0.55f, Color{ 64, 64, 64, 255 });
+
+    // Prev/next-round arrows: reverse.png (left) / forward.png (right), triangle fallback if absent.
+    Rectangle laRect{ (float)pad, (float)(sliderCY - arrowW / 2), (float)arrowW, (float)arrowW };
+    Rectangle raRect{ (float)(sw - pad - arrowW), (float)(sliderCY - arrowW / 2), (float)arrowW, (float)arrowW };
+    bool laOn = (cur > 0), raOn = (cur < n - 1);
+    Color laCol = laOn ? (CheckCollisionPointRec(mp, laRect) ? Color{ 230,230,230,255 } : WHITE) : Color{ 90,90,90,255 };
+    Color raCol = raOn ? (CheckCollisionPointRec(mp, raRect) ? Color{ 230,230,230,255 } : WHITE) : Color{ 90,90,90,255 };
+    {
+        float acy = (float)sliderCY, as = arrowW * 0.28f;
+        if (assets.reverse.id != 0) {
+            Rectangle src{ 0,0,(float)assets.reverse.width,(float)assets.reverse.height };
+            DrawTexturePro(assets.reverse, src, laRect, { 0,0 }, 0.0f, laCol);
+        } else {
+            float lx = laRect.x + arrowW * 0.5f;
+            DrawTriangle(Vector2{ lx - as, acy }, Vector2{ lx + as, acy + as }, Vector2{ lx + as, acy - as }, laCol);
+        }
+        if (assets.forward.id != 0) {
+            Rectangle src{ 0,0,(float)assets.forward.width,(float)assets.forward.height };
+            DrawTexturePro(assets.forward, src, raRect, { 0,0 }, 0.0f, raCol);
+        } else {
+            float rx = raRect.x + arrowW * 0.5f;
+            DrawTriangle(Vector2{ rx + as, acy }, Vector2{ rx - as, acy - as }, Vector2{ rx - as, acy + as }, raCol);
+        }
+    }
+
+    // --- Input ---
+    // Play/pause (latched) + Space shortcut.
+    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(mp, playRect))
+        app.pressedDebugPlay = true;
+    if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) {
+        if (app.pressedDebugPlay && CheckCollisionPointRec(mp, playRect) && hasShot) toggleDebugPlay(app, cfg);
+        app.pressedDebugPlay = false;
+    }
+    if (IsKeyPressed(KEY_SPACE) && hasShot) toggleDebugPlay(app, cfg);
+
+    // Round slider drag / click-to-jump. Changing round re-seeds (applyDebugRound) and stops playback.
+    Rectangle trackHit{ (float)trackX, (float)(sliderCY - arrowW), (float)trackW, (float)(arrowW * 2) };
+    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(mp, trackHit))
+        app.debugSliderDragging = true;
+    if (app.debugSliderDragging) {
+        if (IsMouseButtonDown(MOUSE_BUTTON_LEFT)) {
+            float f = std::clamp((float)(mp.x - trackX) / (float)trackW, 0.0f, 1.0f);
+            int nr = (n > 1) ? (int)std::lround(f * (n - 1)) : 0;
+            if (nr != app.debugRound) { app.debugRound = nr; app.debugNeedsApply = true; }
+        }
+        if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) app.debugSliderDragging = false;
+    }
+    // Prev/next-round arrows (latched).
+    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+        if (CheckCollisionPointRec(mp, laRect)) app.pressedDebugArrow = 0;
+        else if (CheckCollisionPointRec(mp, raRect)) app.pressedDebugArrow = 1;
+    }
+    if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) {
+        if (app.pressedDebugArrow == 0 && CheckCollisionPointRec(mp, laRect) && app.debugRound > 0) {
+            app.debugRound--; app.debugNeedsApply = true;
+        } else if (app.pressedDebugArrow == 1 && CheckCollisionPointRec(mp, raRect) && app.debugRound < n - 1) {
+            app.debugRound++; app.debugNeedsApply = true;
+        }
+        app.pressedDebugArrow = -1;
+    }
+    // Keyboard arrows for round scrub.
+    if (IsKeyPressed(KEY_LEFT)  && app.debugRound > 0)     { app.debugRound--; app.debugNeedsApply = true; }
+    if (IsKeyPressed(KEY_RIGHT) && app.debugRound < n - 1) { app.debugRound++; app.debugNeedsApply = true; }
 }
 
 } // namespace ui

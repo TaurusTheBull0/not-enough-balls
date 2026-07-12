@@ -12,6 +12,7 @@
 #include <string>
 #include "Vec2D.h"   // may define a `PI` macro; neutralized just below
 #include "game_log.h" // HistoryEntry + persistence API (raylib-free, like this header)
+#include "physics.h"  // Path (the Debug page stores a computed trajectory by value); raylib-free
 
 // raylib also defines a `PI` macro; drop any macro PI so our value below is a real constant.
 #ifdef PI
@@ -22,7 +23,7 @@ inline constexpr double PI = 3.14159265358979323846;
 class Game;
 class Renderer;
 
-enum class Screen { MainMenu, InGame, Customization, Settings, GameOver, History, Replay };
+enum class Screen { MainMenu, InGame, Customization, Settings, GameOver, History, Replay, Debug };
 
 // Immutable-per-run configuration (was the block of constants at the top of main()).
 struct Config {
@@ -51,21 +52,10 @@ struct Config {
     // (the only writable location). See main()'s PLATFORM_ANDROID branch and Config::setDataDir.
     void setDataDir(const std::string& dir);
 
-    // ── Debug scenario launcher (a permanent bug-investigation tool) ────────────────────────────
-    // When `enabled`, starting a New Game loads a specific logged round from the history store
-    // (data/history.jsonl) instead of a fresh random board, and — if `autoFire` — immediately
-    // replays that round's recorded shot. Built to reproduce collision/path bugs from a saved game
-    // (e.g. a ball phasing through a block). A debug-scenario run is ephemeral: it writes nothing to
-    // any save file (not the live log, the history store, or the id counter). Set `enabled = false`
-    // for normal play — that is the normal state. See applyDebugScenario().
-    struct DebugScenario {
-        bool enabled     = false;   // master toggle; false = normal New Game (the normal-play state)
-        long gameId      = 0;      // history.jsonl game id ("#N") to load
-        int  round       = 0;     // log roundIndex to fire; an unfired "setup" round falls back to the last real shot
-        bool autoFire    = true;   // replay the recorded shot on entry (false = load the board and aim manually)
-        bool fastForward = false;  // also engage fast-forward when firing (to match a fast-forward-only bug)
-    };
-    DebugScenario debugScenario;
+    // Debug page source: a standalone export file (one full game record per line, see export_log.h)
+    // that the desktop-only Debug screen loads and scrubs/plays through. Point it at any exported
+    // game, e.g. exports/not_enough_balls_game_<id>.json. Only read on desktop (the Debug screen is desktop-only).
+    std::string debugSourcePath = "exports/debug.json";
 };
 
 // Per-frame derived layout (was main()'s transform-recompute block). raylib-free: the caller
@@ -182,6 +172,24 @@ struct App {
     int   pressedReplayArrow   = -1;      // -1 none, 0 left, 1 right
     bool  replaySliderDragging = false;
 
+    // Debug page (desktop-only bug-investigation tool). A separate Game/Renderer — like the replay
+    // viewer — so a live in-progress run is never disturbed. Unlike replay, it can actually run the
+    // round's shot through the real physics (play/pause) and overlays the full computed trajectory.
+    std::unique_ptr<Game>     debugGame;
+    std::unique_ptr<Renderer> debugRenderer;
+    ReplayData  debugData;                 // parsed record loaded from cfg.debugSourcePath
+    Path        debugTrajectory;           // full computed path for the current round's shot (overlay)
+    std::string debugFileError;            // non-empty => source file couldn't be loaded (shown on-page)
+    int   debugRound        = 0;           // current round index [0, rounds-1]
+    bool  debugNeedsApply   = true;        // reseed board/trajectory on the next render
+    bool  debugPlaying      = false;       // actively stepping the simulation
+    bool  debugVolleyLive   = false;       // a volley has been fired and hasn't settled yet
+    // Debug controls (press latches, mirror the replay controls)
+    bool  pressedDebugBack     = false;
+    int   pressedDebugArrow    = -1;       // -1 none, 0 reverse (prev round), 1 forward (next round)
+    bool  pressedDebugPlay     = false;
+    bool  debugSliderDragging  = false;
+
     App();
     ~App();   // out-of-line (Game/Renderer complete in app.cpp)
 };
@@ -192,13 +200,6 @@ void startNewGame(App& app, const Config& cfg);
 // Attempt to restore a run from cfg.gameLogPath; on success builds Game/Renderer, seeds App,
 // and arms a one-shot auto-replay. Returns true if a continuable run was loaded.
 bool tryRestoreFromLog(App& app, const Config& cfg);
-
-// Debug bug-investigation tool: if cfg.debugScenario.enabled, replace the just-started game's board
-// with a logged round from the history store and (optionally) arm its recorded shot, so a saved
-// collision/path bug can be reproduced deterministically on New Game. Called at the end of
-// startNewGame. Returns true if a scenario was loaded; a no-op returning false when disabled or the
-// requested game/round can't be found, so normal New Game proceeds unchanged.
-bool applyDebugScenario(App& app, const Config& cfg);
 
 // Open the replay viewer for the game at physical line `lineIndex` of the history store (`id` is
 // the game's stored id, shown to the user). Builds a separate replayGame/replayRenderer and moves
@@ -211,3 +212,27 @@ void applyReplayRound(App& app);
 
 // Tear down the replay viewer and return to the History screen.
 void exitReplay(App& app);
+
+// ── Debug page lifecycle (desktop-only bug-investigation tool) ─────────────────────────────────
+// Open the Debug page: load cfg.debugSourcePath (a standalone export file, parsed as a single
+// record via loadGameRecord(path, 0)), build a separate debugGame/debugRenderer, and move to
+// Screen::Debug. If the file can't be loaded it still switches to Debug but shows an error
+// (debugFileError set).
+void openDebug(App& app, const Config& cfg);
+
+// (Re)seed debugGame to the current debugRound: rebuild a fresh Game (clearing any prior volley /
+// row-shift state so a re-fire is always allowed), set the round's blocks/score/ball-start, and
+// recompute debugTrajectory. Resets playback to the static pre-fire frame. Called on entry and on
+// every round change (debugNeedsApply).
+void applyDebugRound(App& app, const Config& cfg);
+
+// Advance the Debug simulation by dt while playing: steps the real physics at the base speed and
+// stops at volley end. No-op unless a volley is live and playback is active.
+void stepDebug(App& app, const Config& cfg, double dt);
+
+// Toggle Debug playback (the play/pause button): fire the round's shot (rebuilding first) when
+// starting from a static/settled frame, resume when paused mid-volley, or pause when running.
+void toggleDebugPlay(App& app, const Config& cfg);
+
+// Tear down the Debug page and return to the main menu.
+void exitDebug(App& app);

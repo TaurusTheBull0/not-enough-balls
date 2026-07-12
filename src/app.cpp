@@ -66,10 +66,7 @@ Layout computeLayout(const Config& cfg, Vec2D<int> winDim) {
 void startNewGame(App& app, const Config& cfg) {
     // Finalize + append any existing log to the history store before overwriting it, using the OLD
     // game's score. No-op if there is no live log yet (first-ever game / already-archived game-over).
-    // Skipped for debug-scenario runs: those are ephemeral and must never touch the save files (and
-    // must not archive themselves into the very store we read scenarios from).
-    if (!cfg.debugScenario.enabled)
-        finalizeAndAppendHistory(cfg.gameLogPath.c_str(), cfg.historyPath.c_str(), cfg.gameCounterPath.c_str(), app.game ? app.game->getScore() : 0);
+    finalizeAndAppendHistory(cfg.gameLogPath.c_str(), cfg.historyPath.c_str(), cfg.gameCounterPath.c_str(), app.game ? app.game->getScore() : 0);
 
     app.game = std::make_unique<Game>(cfg.gridDim, cfg.blockWidth, cfg.ballRadius, cfg.ballStart);
     app.renderer = std::make_unique<Renderer>(*app.game);
@@ -84,23 +81,14 @@ void startNewGame(App& app, const Config& cfg) {
     app.fastForwardActive = false;
     app.fastForwardTimer = 0.0;
     app.sprintAvailable = false;
-    // Reset round index, write the header, and log the initial (round 0) setup state. Suppressed for
-    // debug-scenario runs (see above): they write nothing to disk, so an in-progress real run logged
-    // in data/game.json is left untouched while you investigate.
+    // Reset round index, write the header, and log the initial (round 0) setup state.
     app.roundIndex = 0;
     app.wasRowShiftAnimating = false;
-    if (!cfg.debugScenario.enabled) {
-        writeGameLogHeader(cfg.gameLogPath.c_str(), *app.game);
-        appendRoundSetup(cfg.gameLogPath.c_str(), *app.game, app.roundIndex);
-    }
+    writeGameLogHeader(cfg.gameLogPath.c_str(), *app.game);
+    appendRoundSetup(cfg.gameLogPath.c_str(), *app.game, app.roundIndex);
     // Starting a fresh game cancels any pending restore auto replay
     app.autoReplayPending = false;
     app.autoReplayArmed = false;
-
-    // Debug bug-investigation tool: optionally replace this fresh random board with a logged round to
-    // reproduce a saved collision bug. Runs last so it overrides the board/score/ball-start and the
-    // auto-replay reset above. No-op (normal New Game) unless cfg.debugScenario.enabled.
-    applyDebugScenario(app, cfg);
 }
 
 bool tryRestoreFromLog(App& app, const Config& cfg) {
@@ -136,70 +124,6 @@ bool tryRestoreFromLog(App& app, const Config& cfg) {
     app.wasRowShiftAnimating = false;
     // Mark game as started so Continue is enabled
     app.gameStarted = true;
-    return true;
-}
-
-bool applyDebugScenario(App& app, const Config& cfg) {
-    const Config::DebugScenario& ds = cfg.debugScenario;
-    if (!ds.enabled || !app.game) return false;
-
-    // Map the requested game id ("#N") to its physical line in the append-only history store.
-    long lineIndex = -1;
-    for (const HistoryEntry& e : loadHistory(cfg.historyPath.c_str())) {
-        if (e.id == ds.gameId) { lineIndex = e.lineIndex; break; }
-    }
-    if (lineIndex < 0) {
-        std::printf("[debug-scenario] game #%ld not found in %s\n", ds.gameId, cfg.historyPath.c_str());
-        return false;
-    }
-
-    ReplayData rd = loadGameRecord(cfg.historyPath.c_str(), lineIndex);
-    if (!rd.ok || rd.rounds.empty()) {
-        std::printf("[debug-scenario] could not load a record for game #%ld\n", ds.gameId);
-        return false;
-    }
-
-    // Pick the requested round. If it is an unfired "setup" stub (firedDir == [0,0], e.g. the final
-    // board a lost game left behind), fall back to the most recent actually-fired round at or before
-    // it -- so pointing at the round number shown in the log "just works".
-    const ReplayRound* rr = nullptr;
-    for (const ReplayRound& r : rd.rounds) {
-        if (r.roundIndex > ds.round) break;
-        if (!(r.firedDir.x == 0.0 && r.firedDir.y == 0.0)) rr = &r;
-    }
-    if (!rr) {
-        std::printf("[debug-scenario] game #%ld has no fired round at or before %d\n", ds.gameId, ds.round);
-        return false;
-    }
-
-    // Seed the live board from the logged round (mirrors applyReplayRound's seeding of replayGame).
-    Game& g = *app.game;
-    g.setScore(rr->roundIndex + 1); // score == balls-per-volley == base block health == round + 1
-    const Vec2D<int>& dim = g.getGridDim();
-    for (int y = 0; y < dim.y; ++y) {
-        for (int x = 0; x < dim.x; ++x) {
-            std::size_t idx = static_cast<std::size_t>(y) * static_cast<std::size_t>(dim.x) + static_cast<std::size_t>(x);
-            g.setBlock(x, y, idx < rr->blocks.size() ? rr->blocks[idx] : 0u);
-        }
-    }
-    g.setBallStartPos(rr->firedPos);
-    app.aimAnchor = g.getBallStartPos();
-    app.roundIndex = rr->roundIndex;
-
-    // Optionally replay the recorded shot. Reuses the restore auto-replay machinery: handleAiming
-    // fires app.autoReplayDir on the first in-game frame (no Continue, no logging). fastForward
-    // matches the conditions a fast-forward-only bug needs.
-    if (ds.autoFire) {
-        app.autoReplayDir = rr->firedDir;
-        app.autoReplayPending = true;
-        app.autoReplayArmed = true;
-        app.fastForwardActive = ds.fastForward;
-    }
-
-    std::printf("[debug-scenario] game #%ld round %d: score=%d, %s, pos=(%.4f,%.4f) dir=(%.6f,%.6f)\n",
-                ds.gameId, rr->roundIndex, rr->roundIndex + 1,
-                ds.autoFire ? (ds.fastForward ? "auto-fire+fast-forward" : "auto-fire") : "manual aim",
-                rr->firedPos.x, rr->firedPos.y, rr->firedDir.x, rr->firedDir.y);
     return true;
 }
 
@@ -255,4 +179,121 @@ void exitReplay(App& app) {
     app.confirmExitReplay = false;
     app.replaySliderDragging = false;
     app.screen = Screen::History;
+}
+
+// ── Debug page lifecycle (desktop-only bug-investigation tool) ─────────────────────────────────
+
+void openDebug(App& app, const Config& cfg) {
+    // Load the standalone export file as a single record (physical line 0). Unlike the replay
+    // viewer, this reads cfg.debugSourcePath (a shared exported game), not the history store.
+    app.debugData = loadGameRecord(cfg.debugSourcePath.c_str(), 0);
+    app.debugRound = 0;
+    app.debugPlaying = false;
+    app.debugVolleyLive = false;
+    app.debugSliderDragging = false;
+    app.pressedDebugArrow = -1;
+    app.pressedDebugBack = false;
+    app.pressedDebugPlay = false;
+    app.debugTrajectory = Path{};
+    if (!app.debugData.ok || app.debugData.rounds.empty()) {
+        app.debugFileError = std::string("Could not load ") + cfg.debugSourcePath;
+        app.debugGame.reset();
+        app.debugRenderer.reset();
+    } else {
+        app.debugFileError.clear();
+        applyDebugRound(app, cfg);   // build the game + trajectory now (the render branch needs a Game)
+        app.debugNeedsApply = false;
+    }
+    app.screen = Screen::Debug;
+}
+
+void applyDebugRound(App& app, const Config& cfg) {
+    if (!app.debugData.ok || app.debugData.rounds.empty()) return;
+    int n = static_cast<int>(app.debugData.rounds.size());
+    int r = app.debugRound;
+    if (r < 0) r = 0; else if (r >= n) r = n - 1;
+    app.debugRound = r;
+
+    const ReplayRound& rr = app.debugData.rounds[static_cast<std::size_t>(r)];
+
+    // Rebuild a FRESH Game each time: a completed volley leaves the score bumped and a row-shift
+    // animation armed (which would make launchBall no-op), so starting clean is the robust way to
+    // re-run a round. The renderer holds a Game&, so it is rebuilt alongside.
+    app.debugGame = std::make_unique<Game>(app.debugData.gridDim, app.debugData.blockWidth,
+                                           app.debugData.ballRadius, app.debugData.ballStart);
+    app.debugRenderer = std::make_unique<Renderer>(*app.debugGame);
+    app.debugRenderer->setAimConstraints(cfg.aimMinPull, cfg.aimMinAngle);
+
+    Game& g = *app.debugGame;
+    g.setScore(rr.roundIndex + 1); // score == balls-per-volley == base block health == round + 1
+    const Vec2D<int>& dim = app.debugData.gridDim;
+    for (int y = 0; y < dim.y; ++y) {
+        for (int x = 0; x < dim.x; ++x) {
+            std::size_t idx = static_cast<std::size_t>(y) * static_cast<std::size_t>(dim.x) + static_cast<std::size_t>(x);
+            g.setBlock(x, y, idx < rr.blocks.size() ? rr.blocks[idx] : 0u);
+        }
+    }
+    g.setBallStartPos(rr.firedPos);
+
+    // No dotted aim ray on the Debug page (the full trajectory overlay replaces it); drawAimIndicator
+    // then draws only the resting ball marker at the launch origin.
+    app.debugRenderer->updateAimState(false, rr.firedPos, rr.firedPos, rr.firedDir);
+
+    // Compute the full initial trajectory from the pristine board for the overlay (empty for an
+    // unfired "setup" round).
+    bool hasShot = !(rr.firedDir.x == 0.0 && rr.firedDir.y == 0.0);
+    if (hasShot) {
+        app.debugTrajectory = computeBallPath(rr.firedPos, rr.firedDir, g.getBallRadius(),
+                                              g.getBlocks().data(), g.getGridDim(), g.getBlockWidth(), 100000);
+    } else {
+        app.debugTrajectory = Path{};
+    }
+
+    app.debugPlaying = false;
+    app.debugVolleyLive = false;
+}
+
+void stepDebug(App& app, const Config& cfg, double dt) {
+    if (!app.debugPlaying || !app.debugVolleyLive || !app.debugGame) return;
+    Game& g = *app.debugGame;
+    g.update(dt * cfg.speedMultiplier); // base speed only (no fast-forward) so the flight is watchable
+    // Volley finished (all balls settled): stop and hold the settled frame; pressing play re-fires.
+    if (!g.isVolleyInProgress() && g.getActiveBalls().empty() && g.getReturningBalls().empty()) {
+        app.debugPlaying = false;
+        app.debugVolleyLive = false;
+        // Undo the post-volley score bump so the settled board's colour gradient matches the round.
+        g.setScore(app.debugData.rounds[static_cast<std::size_t>(app.debugRound)].roundIndex + 1);
+    }
+}
+
+void toggleDebugPlay(App& app, const Config& cfg) {
+    if (!app.debugData.ok || app.debugData.rounds.empty()) return;
+    if (app.debugVolleyLive) {
+        app.debugPlaying = !app.debugPlaying; // mid-volley: just toggle run/hold
+        return;
+    }
+    // Static or settled frame: (re)build the pristine round and fire the recorded shot.
+    applyDebugRound(app, cfg);
+    const ReplayRound& rr = app.debugData.rounds[static_cast<std::size_t>(app.debugRound)];
+    bool hasShot = !(rr.firedDir.x == 0.0 && rr.firedDir.y == 0.0);
+    if (!hasShot || !app.debugGame) return; // nothing to fire (unfired "setup" round)
+    app.debugGame->launchBall(rr.firedDir);
+    app.debugVolleyLive = true;
+    app.debugPlaying = true;
+}
+
+void exitDebug(App& app) {
+    app.debugGame.reset();
+    app.debugRenderer.reset();
+    app.debugData = ReplayData{};
+    app.debugTrajectory = Path{};
+    app.debugFileError.clear();
+    app.debugRound = 0;
+    app.debugPlaying = false;
+    app.debugVolleyLive = false;
+    app.debugSliderDragging = false;
+    app.pressedDebugArrow = -1;
+    app.pressedDebugBack = false;
+    app.pressedDebugPlay = false;
+    app.screen = Screen::MainMenu;
 }

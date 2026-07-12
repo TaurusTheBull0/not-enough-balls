@@ -55,6 +55,10 @@ int main()
     assets.favorite  = LoadTexture("assets/favorite.png");
     assets.del       = LoadTexture("assets/delete.png");
     assets.exportIcon= LoadTexture("assets/export.png");
+    assets.play      = LoadTexture("assets/play.png");
+    assets.pause     = LoadTexture("assets/pause.png");
+    assets.forward   = LoadTexture("assets/forward.png"); // Debug next-round (triangle fallback if missing)
+    assets.reverse   = LoadTexture("assets/reverse.png"); // Debug prev-round (triangle fallback if missing)
 
     // Resolve the writable data directory and ensure it exists BEFORE any save I/O. On desktop this is
     // the repo-relative "data/" (behavior unchanged). On Android, the save files are written with plain
@@ -114,8 +118,8 @@ int main()
         }
 
         BeginDrawing();
-        if (app.screen == Screen::InGame || app.screen == Screen::Replay) {
-            // In game / replay: differentiate margins (BACKGROUND_COLOR_2) from grid (BACKGROUND_COLOR_1)
+        if (app.screen == Screen::InGame || app.screen == Screen::Replay || app.screen == Screen::Debug) {
+            // In game / replay / debug: differentiate margins (BACKGROUND_COLOR_2) from grid (BACKGROUND_COLOR_1)
             ClearBackground(BACKGROUND_COLOR_2);
             DrawRectangle(lo.gridX, lo.gridY, lo.gridW, lo.gridH, BACKGROUND_COLOR_1);
         } else {
@@ -136,17 +140,28 @@ int main()
             app.replayRenderer->renderReplay();
         }
 
+        // Debug page: a separate seeded Game/Renderer. Steps the real physics while playing, draws the
+        // live sim (or the static pre-fire frame), and overlays the full computed trajectory.
+        if (app.screen == Screen::Debug && app.debugGame && app.debugRenderer) {
+            if (app.debugNeedsApply) { applyDebugRound(app, cfg); app.debugNeedsApply = false; }
+            stepDebug(app, cfg, in.dt);
+            app.debugRenderer->setTransforms(lo.viewToWin, lo.winToView, lo.pxPerUnit, lo.marginLeft, lo.marginRight, lo.marginTop, lo.marginBottom);
+            if (app.debugVolleyLive) app.debugRenderer->render();
+            else                     app.debugRenderer->renderReplay();
+            app.debugRenderer->drawTrajectory(app.debugTrajectory, Color{ 90, 220, 240, 200 }, 2.0f);
+        }
+
         // Chrome: each self-guards on app.screen. Order preserved from the original loop, with
         // resetSpeedFlagsAtVolleyEnd kept exactly between the speed buttons and the back button.
         ui::drawGameOver(app, lo);
         ui::drawSpeedButtons(app, cfg, assets, lo);
         gameplay::resetSpeedFlagsAtVolleyEnd(app);
         ui::drawInGameBackButton(app, cfg, assets, lo);
-        ui::drawDebugIndicator(app, cfg, lo);
         ui::drawMainMenu(app, cfg, assets, lo);
         ui::drawPlaceholder(app, assets, lo);
         ui::drawHistory(app, cfg, assets, lo);
         ui::drawReplay(app, cfg, assets, lo);
+        ui::drawDebug(app, cfg, assets, lo);
 
         EndDrawing();
     }
@@ -159,6 +174,10 @@ int main()
     if (assets.favorite.id != 0)  UnloadTexture(assets.favorite);
     if (assets.del.id != 0)       UnloadTexture(assets.del);
     if (assets.exportIcon.id != 0) UnloadTexture(assets.exportIcon);
+    if (assets.play.id != 0)      UnloadTexture(assets.play);
+    if (assets.pause.id != 0)     UnloadTexture(assets.pause);
+    if (assets.forward.id != 0)   UnloadTexture(assets.forward);
+    if (assets.reverse.id != 0)   UnloadTexture(assets.reverse);
     CloseWindow();
     return 0;
 }
