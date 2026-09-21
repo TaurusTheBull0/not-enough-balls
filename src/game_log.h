@@ -42,14 +42,29 @@ void appendRoundSetup(const char* path, const Game& g, int roundIndex);
 // This marks that round as "fired" so a later restore knows a volley was in flight.
 void updateRoundFired(const char* path, const Vec2D<double>& firedDir);
 
+// Result of finalizeAndAppendHistory: whether a record was actually appended, the id it was
+// stamped with, and the 0-based physical line it landed on in historyPath — enough for the caller
+// to immediately re-read or export the fresh record (the Settings auto-export hook).
+struct FinalizeResult {
+    bool appended  = false;
+    long id        = 0;
+    long lineIndex = -1;
+};
+
 // Finalize the live run log at `path` (insert id/endedAt/finalScore into its root object, the id
 // coming from the persistent counter at `counterPath`), append it as ONE NDJSON line to
-// `historyPath`, then remove `path`. No-ops if `path` is absent (so the first-ever new game and the
-// post-game-over New Game append nothing). If the history append fails, `path` is left intact so the
-// run is not lost. `finalScore` is supplied by the caller so this stays Game-agnostic. Replaces the
-// old per-game data/log/<epoch>.json archival; the live log vanishing (now via remove, formerly via
-// rename) is what stops a finished run being restored.
-void finalizeAndAppendHistory(const char* path, const char* historyPath, const char* counterPath, int finalScore);
+// `historyPath`, then remove `path`. No-ops (returning appended=false) if `path` is absent (so the
+// first-ever new game and the post-game-over New Game append nothing). If the history append fails,
+// `path` is left intact so the run is not lost. `finalScore` is supplied by the caller so this stays
+// Game-agnostic. Replaces the old per-game data/log/<epoch>.json archival; the live log vanishing
+// (now via remove, formerly via rename) is what stops a finished run being restored.
+FinalizeResult finalizeAndAppendHistory(const char* path, const char* historyPath, const char* counterPath, int finalScore);
+
+// Wipe the whole history: removes the NDJSON store, the favorites file, AND the game-id counter, so
+// numbering restarts at #1 — the one deliberate exception to "ids never repeat" (per-game deleteGame
+// still leaves gaps). The live run log is untouched. No-op on absent files. Raised from the Settings
+// screen's Clear-history button (behind a confirm modal).
+void clearHistoryStore(const char* historyPath, const char* favoritesPath, const char* counterPath);
 
 // Parsed result of an existing run log; the caller builds Game/Renderer from this.
 struct RestoreResult {

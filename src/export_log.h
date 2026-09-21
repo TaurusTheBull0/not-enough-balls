@@ -24,3 +24,10 @@
 // was written; on Android it means the picker was launched (the write's success is reported by the
 // Java side). `outMsg` receives a short status string suitable for an on-screen toast.
 bool exportGameRecord(const char* historyPath, long lineIndex, long id, std::string& outMsg);
+
+// Export EVERY finished game in the store in ONE pass over the file (desktop: one
+// exports/not_enough_balls_game_<id>.json per record, skipping abandoned finalScore==0 lines exactly like
+// loadHistory). Returns the number written; `outMsg` is a toast-ready summary. Raised from the
+// Settings screen's Export-all button; on Android that row is compiled out and this stub returns 0
+// (a per-game SAF picker parade would be unusable).
+int exportAllGameRecords(const char* historyPath, std::string& outMsg);

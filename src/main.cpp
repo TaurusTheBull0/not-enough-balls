@@ -5,6 +5,8 @@ extern "C" __declspec(dllimport) int __stdcall FreeConsole(void);
 #include "app.h"        // included after raylib so its #undef PI wins
 #include "renderer.h"   // main drives Renderer directly (app.renderer->...)
 #include "gameplay.h"
+#include "settings.h"   // loadSettings over the Config defaults at startup
+#include "sound.h"
 #include "ui.h"
 #include <string>
 #include <filesystem>
@@ -43,7 +45,11 @@ int main()
         UnloadImage(icon);
     }
 #endif
-    SetTargetFPS(60);
+
+    // Audio: open the device and load the assets/sounds/*.ogg cues. If the device fails to open
+    // (e.g. headless), every sound:: call degrades to a silent no-op — the game runs fine muted.
+    InitAudioDevice();
+    sound::init();
 
     // Assets (textures require the GL context, so load after InitWindow and unload before close)
     Assets assets;
@@ -76,6 +82,13 @@ int main()
         std::filesystem::create_directories(dataDir, ec);    // no-op if it already exists; never throws
         cfg.setDataDir(dataDir);
     }
+
+    // Player settings: overlay data/settings.json onto the Config defaults. Must run after the
+    // data-dir seam above (so the path is re-rooted on Android) and before the restore below (so
+    // effects tuning is already loaded when the restored Game is built).
+    loadSettings(cfg);
+    SetTargetFPS(cfg.targetFps); // 0 = uncapped
+    sound::applyVolume(cfg);     // saved mute/volume applies from the first frame
 
     // Restore a saved run if present (no-op otherwise)
     (void)tryRestoreFromLog(app, cfg);
@@ -117,6 +130,11 @@ int main()
             gameplay::maybeLogResolvedRound(app, cfg);
         }
 
+        // Sound: drain the frame's accumulated gameplay events into one bounded burst (the sprint
+        // busy-loop may have run thousands of updates). Unconditional: idle frames just drain
+        // all-zero batches.
+        if (app.game) sound::playGameEvents(app.game->drainSoundEvents());
+
         BeginDrawing();
         if (app.screen == Screen::InGame || app.screen == Screen::Replay || app.screen == Screen::Debug) {
             // In game / replay / debug: differentiate margins (BACKGROUND_COLOR_2) from grid (BACKGROUND_COLOR_1)
@@ -145,6 +163,7 @@ int main()
         if (app.screen == Screen::Debug && app.debugGame && app.debugRenderer) {
             if (app.debugNeedsApply) { applyDebugRound(app, cfg); app.debugNeedsApply = false; }
             stepDebug(app, cfg, in.dt);
+            sound::playGameEvents(app.debugGame->drainSoundEvents()); // Debug play sounds like real play
             app.debugRenderer->setTransforms(lo.viewToWin, lo.winToView, lo.pxPerUnit, lo.marginLeft, lo.marginRight, lo.marginTop, lo.marginBottom);
             if (app.debugVolleyLive) app.debugRenderer->render(/*drawScoreText=*/false);
             else                     app.debugRenderer->renderReplay();
@@ -159,9 +178,11 @@ int main()
         ui::drawInGameBackButton(app, cfg, assets, lo);
         ui::drawMainMenu(app, cfg, assets, lo);
         ui::drawPlaceholder(app, assets, lo);
+        ui::drawSettings(app, cfg, assets, lo);   // mutates cfg (the settings ARE the Config fields)
         ui::drawHistory(app, cfg, assets, lo);
         ui::drawReplay(app, cfg, assets, lo);
         ui::drawDebug(app, cfg, assets, lo);
+        ui::drawOverlays(app, cfg, lo);           // FPS / engine-stats overlays; drawn last, on top
 
         EndDrawing();
     }
@@ -178,6 +199,8 @@ int main()
     if (assets.pause.id != 0)     UnloadTexture(assets.pause);
     if (assets.forward.id != 0)   UnloadTexture(assets.forward);
     if (assets.reverse.id != 0)   UnloadTexture(assets.reverse);
+    sound::shutdown();
+    CloseAudioDevice();
     CloseWindow();
     return 0;
 }

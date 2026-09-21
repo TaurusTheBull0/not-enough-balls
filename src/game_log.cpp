@@ -223,17 +223,26 @@ static std::string collapseToOneLine(std::string s) {
     return s;
 }
 
-void finalizeAndAppendHistory(const char* path, const char* historyPath, const char* counterPath, int finalScore) {
+FinalizeResult finalizeAndAppendHistory(const char* path, const char* historyPath, const char* counterPath, int finalScore) {
     // No live log -> nothing to finalize. This makes the first-ever New Game and the New Game that
     // follows a game-over (where the log was already removed) safe no-ops: no bogus line appended.
     std::ifstream ifs(path, std::ios::in | std::ios::binary);
-    if (!ifs) return;
+    if (!ifs) return {};
     std::string content((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
     ifs.close();
-    if (content.empty()) { std::remove(path); return; }
+    if (content.empty()) { std::remove(path); return {}; }
 
     // The next game id comes from the persistent global counter (seeded once from the store).
     long nextId = nextGameId(counterPath, historyPath);
+
+    // The record will land on the line after the current last one (0-based == current line count;
+    // same counting idiom as nextGameId's seed).
+    long lineIndex = 0;
+    {
+        std::ifstream hin(historyPath, std::ios::in | std::ios::binary);
+        if (hin) lineIndex = (long)std::count(std::istreambuf_iterator<char>(hin),
+                                              std::istreambuf_iterator<char>(), '\n');
+    }
 
     // Build the finalized record IN MEMORY: insert id/endedAt/finalScore before the last '}'.
     auto endedAt = makeISO8601UTC(std::time(nullptr));
@@ -247,13 +256,22 @@ void finalizeAndAppendHistory(const char* path, const char* historyPath, const c
     // Append as one NDJSON line. If the append fails, keep game.json so the run is not lost.
     {
         std::ofstream hist(historyPath, std::ios::app | std::ios::binary);
-        if (!hist) return;
+        if (!hist) return {};
         hist << collapseToOneLine(content) << '\n';
         hist.flush();
-        if (!hist.good()) return;
+        if (!hist.good()) return {};
     }
     // Vanish the live log (formerly a rename) so the next launch will not restore a finished game.
     std::remove(path);
+    return { true, nextId, lineIndex };
+}
+
+void clearHistoryStore(const char* historyPath, const char* favoritesPath, const char* counterPath) {
+    // Removing the counter too makes the next nextGameId re-seed from the (now empty) store, so
+    // numbering restarts at #1 — the Settings screen's "full fresh start" semantics.
+    std::remove(historyPath);
+    std::remove(favoritesPath);
+    std::remove(counterPath);
 }
 
 RestoreResult parseRestoreLog(const char* path,

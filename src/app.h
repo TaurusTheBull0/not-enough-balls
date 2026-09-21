@@ -33,7 +33,10 @@ struct Config {
     double        blockWidth = 0.9;        // view units
     double        ballRadius = 0.15;       // view units
     Vec2D<double> ballStart{3.5, 0.15};    // launch origin (centre-bottom)
-    double        sprintDtStep = 0.0025;   // ~400 Hz base step while sprinting
+    double        sprintDtStep = 0.0025;   // ~400 Hz base step while sprinting. FIXED, not a
+                                           // setting: it is the sim-time quantum of the sprint
+                                           // loop and bounds its event-ordering fidelity (finer
+                                           // than any capped-FPS frame window; equality at 400 FPS)
     int           sprintMaxIters = 200000; // safety cap on the sprint busy-loop
     double        sprintUnlockSeconds = 3.0;
     double        speedMultiplier = 10.0;
@@ -42,12 +45,34 @@ struct Config {
     double        ffPerScore = 0.02;
     double        minFastForwardFactor = 5.0;
     double        maxFastForwardFactor = 300.0;
+
+    // ── Player-tunable settings ─────────────────────────────────────────────────────────────────
+    // Persisted in settingsPath via src/settings.{h,cpp}: loadSettings() overlays data/settings.json
+    // onto these defaults at startup, and the Settings screen (ui::drawSettings) mutates them live —
+    // the one writer besides setDataDir. The speed/sprint fields above (speedMultiplier, ffPerScore,
+    // sprintMaxIters, sprintUnlockSeconds) are settings too; the FF min/max clamps, sprintDtStep
+    // (fidelity — see its comment), and every aiming/board/geometry value are deliberately NOT
+    // settable (competitive integrity).
+    bool   sprintEnabled = true;            // false: sprint never unlocks (fast-forward still works)
+    bool   skipFastForward = false;         // with sprint on: bypass FF entirely — the speed button
+                                            // offers sprint the moment a volley starts
+    bool   particlesEnabled = true;         // block-break shard bursts
+    bool   rowShiftAnimEnabled = true;      // false: the between-round shift commits after one frame
+    int    targetFps = 60;                  // one of SETTINGS_FPS_CHOICES; 0 = uncapped (SetTargetFPS)
+    bool   fpsOverlay = false;              // small FPS readout, every screen
+    bool   leftHanded = false;              // mirror the in-game speed button to the top-LEFT buffer cell
+    bool   autoExportFinishedGames = false; // desktop-only: export every finished game at game over
+    bool   statsOverlay = false;            // in-game engine stats HUD (balls / paths / FF factor)
+    bool   soundEnabled = true;             // master sound toggle (mixer muted while off)
+    int    soundVolume = 80;                // master volume percent 0..100 (sound::applyVolume)
+
     std::string   gameLogPath = "data/game.json";
     std::string   historyPath = "data/history.jsonl";      // append-only NDJSON store of finished games
     std::string   gameCounterPath = "data/game_counter.txt"; // persistent monotonic game-id counter
     std::string   favoritesPath = "data/favorites.txt";    // game ids pinned to the top of History
+    std::string   settingsPath = "data/settings.json";     // player settings (see src/settings.h)
 
-    // Re-root the four save paths above under `dir` (call once at startup, before any file I/O).
+    // Re-root the five save paths above under `dir` (call once at startup, before any file I/O).
     // Desktop passes "data" (paths unchanged); Android passes the app-private internal-storage dir
     // (the only writable location). See main()'s PLATFORM_ANDROID branch and Config::setDataDir.
     void setDataDir(const std::string& dir);
@@ -190,6 +215,25 @@ struct App {
     bool  pressedDebugPlay     = false;
     bool  debugSliderDragging  = false;
 
+    // Settings screen (one scrolling page; scroll/drag/tap mirrors the History screen).
+    float settingsScroll = 0.0f;
+    bool  settingsScrollReset = true;      // reset scroll + latches + toast on next draw (set on entry)
+    bool  settingsDragging = false;        // click-drag scroll in the list body
+    float settingsDragAnchorMouseY = 0.0f;
+    float settingsDragAnchorScroll = 0.0f;
+    int   settingsActiveSlider = -1;       // row index whose inline slider captured the press (-1 none)
+    bool  pressedSettingsBack = false;
+    std::string settingsToastMsg;          // transient toast (export-all / clear / reset feedback)
+    double      settingsToastUntil = 0.0;  // raylib GetTime() seconds; written in ui.cpp
+    // Confirm modals raised from the Data section (all share drawConfirmModal + pressedConfirmButton)
+    bool confirmClearHistory  = false;  bool confirmClearConsumeClick     = false;
+    bool confirmExportAll     = false;  bool confirmExportAllConsumeClick = false;
+    bool confirmResetSettings = false;  bool confirmResetConsumeClick     = false;
+
+    // Live-sim readouts / hooks for the Settings overlays and the Game Over screen.
+    double lastFfFactor = 1.0;             // speed factor applied by the latest stepSimulation frame
+    std::string gameOverExportMsg;         // auto-export result line shown on the Game Over screen
+
     App();
     ~App();   // out-of-line (Game/Renderer complete in app.cpp)
 };
@@ -200,6 +244,11 @@ void startNewGame(App& app, const Config& cfg);
 // Attempt to restore a run from cfg.gameLogPath; on success builds Game/Renderer, seeds App,
 // and arms a one-shot auto-replay. Returns true if a continuable run was loaded.
 bool tryRestoreFromLog(App& app, const Config& cfg);
+
+// Push the Config's effects settings (particles, row-shift animation) into a Game. Game deliberately
+// doesn't see Config, so the Settings screen's toggles reach it through this — called after every
+// Game construction and again whenever one of those settings changes mid-session.
+void applyGameTuning(Game& g, const Config& cfg);
 
 // Open the replay viewer for the game at physical line `lineIndex` of the history store (`id` is
 // the game's stored id, shown to the user). Builds a separate replayGame/replayRenderer and moves

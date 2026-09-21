@@ -1,8 +1,8 @@
 #pragma once
 // Immediate-mode UI "chrome" for Not Enough Balls: the main menu + confirm modal, the Game Over
-// screen, the in-game HUD buttons, and the Customization/Settings placeholders. Each per-screen
-// function draws AND handles its own input, self-guarding on app.screen. This is the only module
-// besides main.cpp / renderer.cpp that includes raylib.
+// screen, the in-game HUD buttons, the Settings page, and the Customization placeholder. Each
+// per-screen function draws AND handles its own input, self-guarding on app.screen. This is the
+// only module besides main.cpp / renderer.cpp that includes raylib.
 #include <raylib.h>
 #include "app.h"   // App, Config, Layout
 
@@ -36,7 +36,7 @@ void drawShadowText(const char* text, int x, int y, float fontSize, float spacin
                     Color fg, Color shadow, int dx, int dy);
 
 // Draw a rounded button: a filled rounded rect `bg` with `label` centered in `fg`. The caller
-// owns hover-color choice and the press/release latch (so latch semantics stay per-control).
+// owns the press-highlight choice and the press/release latch (so latch semantics stay per-control).
 void drawRoundedButton(Rectangle r, const char* label, Color bg, Color fg,
                        float roundness = 0.5f, float fontFrac = 0.5f);
 
@@ -45,7 +45,17 @@ void drawGameOver(App& app, const Layout& lo);
 void drawSpeedButtons(App& app, const Config& cfg, const Assets& assets, const Layout& lo);
 void drawInGameBackButton(App& app, const Config& cfg, const Assets& assets, const Layout& lo);
 void drawMainMenu(App& app, const Config& cfg, const Assets& assets, const Layout& lo);
-void drawPlaceholder(App& app, const Assets& assets, const Layout& lo);
+void drawPlaceholder(App& app, const Assets& assets, const Layout& lo); // Customization only
+
+// One scrolling Settings page (History-style scroll/drag/tap): speed & fast-forward tuning,
+// effects/display toggles, data tools, and an Advanced section. Mutates Config directly — the
+// settings ARE the tunable Config fields — persisting write-through via saveSettings(). See
+// src/settings.h for the ranges table and the competitive-integrity scope rules.
+void drawSettings(App& app, Config& cfg, const Assets& assets, const Layout& lo);
+
+// Post-chrome overlays, drawn LAST every frame: the FPS readout (every screen) and the in-game
+// engine-stats panel (balls / paths / FF factor), both Settings toggles. Draw-only — no input.
+void drawOverlays(App& app, const Config& cfg, const Layout& lo);
 // Scrollable, sortable list of every finished game (data/history.jsonl): Ended At + Score columns,
 // small back.png top-left, best score top-right. Sort state is remembered for the app session.
 void drawHistory(App& app, const Config& cfg, const Assets& assets, const Layout& lo);

@@ -2,6 +2,7 @@
 #include "game.h"
 #include "renderer.h"   // pulls <raylib.h>; this TU is therefore not raylib-free
 #include "game_log.h"
+#include "export_log.h" // auto-export of the record finalized when New Game replaces a live run
 #include "coordinate_transform.h"
 #include <algorithm>
 #include <cmath>
@@ -12,7 +13,7 @@
 App::App() = default;
 App::~App() = default;
 
-// Re-root the four persistent-save paths under `dir`. Called once at startup from main() before any
+// Re-root the five persistent-save paths under `dir`. Called once at startup from main() before any
 // file I/O, so on Android the paths point at the app-private writable directory and on desktop they
 // remain the repo-relative "data/...". See Config::setDataDir doc in app.h.
 void Config::setDataDir(const std::string& dir) {
@@ -20,6 +21,12 @@ void Config::setDataDir(const std::string& dir) {
     historyPath     = dir + "/history.jsonl";
     gameCounterPath = dir + "/game_counter.txt";
     favoritesPath   = dir + "/favorites.txt";
+    settingsPath    = dir + "/settings.json";
+}
+
+void applyGameTuning(Game& g, const Config& cfg) {
+    g.setParticlesEnabled(cfg.particlesEnabled);
+    g.setRowShiftAnimEnabled(cfg.rowShiftAnimEnabled);
 }
 
 Layout computeLayout(const Config& cfg, Vec2D<int> winDim) {
@@ -66,11 +73,22 @@ Layout computeLayout(const Config& cfg, Vec2D<int> winDim) {
 void startNewGame(App& app, const Config& cfg) {
     // Finalize + append any existing log to the history store before overwriting it, using the OLD
     // game's score. No-op if there is no live log yet (first-ever game / already-archived game-over).
-    finalizeAndAppendHistory(cfg.gameLogPath.c_str(), cfg.historyPath.c_str(), cfg.gameCounterPath.c_str(), app.game ? app.game->getScore() : 0);
+    FinalizeResult fin = finalizeAndAppendHistory(cfg.gameLogPath.c_str(), cfg.historyPath.c_str(), cfg.gameCounterPath.c_str(), app.game ? app.game->getScore() : 0);
+#if !defined(PLATFORM_ANDROID)
+    // A run abandoned via New Game just became a finished record too — auto-export covers it
+    // (silently; the game-over path shows its own message). Desktop-only, like the Settings row.
+    if (fin.appended && cfg.autoExportFinishedGames) {
+        std::string msg;
+        exportGameRecord(cfg.historyPath.c_str(), fin.lineIndex, fin.id, msg);
+    }
+#else
+    (void)fin;
+#endif
 
     app.game = std::make_unique<Game>(cfg.gridDim, cfg.blockWidth, cfg.ballRadius, cfg.ballStart);
     app.renderer = std::make_unique<Renderer>(*app.game);
     app.renderer->setAimConstraints(cfg.aimMinPull, cfg.aimMinAngle);
+    applyGameTuning(*app.game, cfg);
     app.ballDir = Vec2D<double>(0, 1);
     // Reset aim state to prevent accidental launch from previous clicks
     app.isAiming = false;
@@ -99,6 +117,7 @@ bool tryRestoreFromLog(App& app, const Config& cfg) {
     app.game = std::make_unique<Game>(r.gridDim, r.blockWidth, r.ballRadius, r.ballStart);
     app.renderer = std::make_unique<Renderer>(*app.game);
     app.renderer->setAimConstraints(cfg.aimMinPull, cfg.aimMinAngle);
+    applyGameTuning(*app.game, cfg);
     // Apply blocks from the last logged round state
     for (int y = 0; y < r.gridDim.y; ++y) {
         for (int x = 0; x < r.gridDim.x; ++x) {
@@ -139,6 +158,7 @@ void openReplay(App& app, const Config& cfg, long lineIndex, long id) {
                                             app.replayData.ballRadius, app.replayData.ballStart);
     app.replayRenderer = std::make_unique<Renderer>(*app.replayGame);
     app.replayRenderer->setAimConstraints(cfg.aimMinPull, cfg.aimMinAngle);
+    applyGameTuning(*app.replayGame, cfg); // uniformity; the replay never updates/emits anyway
     app.replayNeedsApply = true;
     app.replaySliderDragging = false;
     app.screen = Screen::Replay;
@@ -223,6 +243,7 @@ void applyDebugRound(App& app, const Config& cfg) {
                                            app.debugData.ballRadius, app.debugData.ballStart);
     app.debugRenderer = std::make_unique<Renderer>(*app.debugGame);
     app.debugRenderer->setAimConstraints(cfg.aimMinPull, cfg.aimMinAngle);
+    applyGameTuning(*app.debugGame, cfg); // Debug plays the real physics, so effects settings apply
 
     Game& g = *app.debugGame;
     g.setScore(rr.roundIndex + 1); // score == balls-per-volley == base block health == round + 1

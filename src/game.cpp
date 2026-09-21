@@ -112,7 +112,12 @@ void Game::beginRowShiftAnimation() {
     blocksPrevAnim = blocks;                       // snapshot current for the slide-out
     computeShiftedBlocks(blocks, blocksNextAnim);  // next state slides in
 
-    // Start animation clock
+    // Start animation clock. With the animation disabled (Settings), an EPSILON duration — not an
+    // instant in-update commit — makes the shift complete on its first advanced frame while still
+    // leaving isRowShiftAnimating() observable true for one frame: gameplay::maybeLogResolvedRound
+    // logs the resolved round off that true->false edge, so skipping the animating state entirely
+    // would silently break save/restore.
+    rowShiftDuration = rowShiftAnimEnabled ? 1.0 : 1e-9;
     rowShiftAnimating = true;
     rowShiftTime = 0.0;
     rowShiftJustStarted = true;
@@ -138,6 +143,7 @@ void Game::launchBall(const Vec2D<double>& startDir, double spawnInterval, int m
     spawnPath = paths.front().get();
     // volley state
     volleyInProgress = true;
+    soundEvents.launches++;
     movedStartThisVolley = false;
     // record origin start position for this volley
     volleyOriginStartPos = ballStartPos;
@@ -168,6 +174,7 @@ void Game::update(double dt) {
             Ball b(p0, overshoot - dt);
             b.lastCollisionIndex = -1;
             activeBalls.push_back(b);
+            soundEvents.ballSpawns++;
             // remove the first pending spawn efficiently
             pendingSpawns.pop_front();
         }
@@ -248,12 +255,19 @@ void Game::update(double dt) {
                         // Now update other balls and spawn path as usual
                         onBlockDestroyed(hit);
                         emitBlockBreakParticles(hit);
+                        soundEvents.blockBreaks++;
+                    } else {
+                        soundEvents.blockHits++;
                     }
                 }
             }
 
+            // Side/top wall reflection. Explicit y range: splice markers are (-1,-1), bottom is (-1,3).
+            if (hit.x == -1 && hit.y >= 0 && hit.y <= 2) soundEvents.wallBounces++;
+
             // Bottom wall hit sentinel
             if (hit.x == -1 && hit.y == 3) {
+                soundEvents.ballLandings++;
                 // Exact ground-hit position from collision data
                 Vec2D<double> hitPos = c.pos;
 
@@ -360,7 +374,13 @@ void Game::update(double dt) {
     }
 }
 
+void Game::setParticlesEnabled(bool on) {
+    particlesEnabled = on;
+    if (!on) particles.clear(); // immediate feedback: live shards vanish too
+}
+
 void Game::emitBlockBreakParticles(const Vec2D<int>& blockGridPos) {
+    if (!particlesEnabled) return; // Settings toggle
     // Center of the grid cell
     Vec2D<double> center{ static_cast<double>(blockGridPos.x) + 0.5, static_cast<double>(blockGridPos.y) + 0.5 };
     // Emit a few shards in random directions

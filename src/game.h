@@ -7,6 +7,20 @@
 #include <memory>
 #include <random>
 
+// Per-frame sound-event ledger (raylib-free, like everything in this header). launchBall/update
+// accumulate into it across however many update() calls one frame makes — the sprint busy-loop can
+// run thousands — and main.cpp drains it exactly ONCE per frame (Game::drainSoundEvents) into the
+// sound module, which caps/pitches the batch. Never reset inside update() itself.
+struct GameSoundEvents {
+    int  launches     = 0;        // volley actually started (past launchBall's guards) — plays no
+                                  // cue by design, but resets the block-break pitch streak
+    int  ballSpawns   = 0;        // balls entering flight (sub-frame stagger)
+    int  blockHits    = 0;        // block damaged but survived
+    int  blockBreaks  = 0;        // block destroyed
+    int  wallBounces  = 0;        // left/right/top wall reflections (NOT the (-1,-1) splice markers)
+    int  ballLandings = 0;        // bottom-wall arrivals (the docking first ball + returners)
+};
+
 class Game {
 public:
     // gridDim, blockWidth, ballRadius, and ball start position are now owned by Game
@@ -58,6 +72,19 @@ public:
     // Particle effects
     struct Particle { Vec2D<double> pos; Vec2D<double> vel; double life; double lifeMax; double size; };
     const std::vector<Particle>& getParticles() const { return particles; }
+
+    // Copy-and-reset the accumulated sound events (see GameSoundEvents above). Called once per
+    // frame by main.cpp; a frame with no update() calls just drains an all-zero batch.
+    GameSoundEvents drainSoundEvents() {
+        GameSoundEvents e = soundEvents;
+        soundEvents = GameSoundEvents{};
+        return e;
+    }
+
+    // Effects settings (Settings screen). Game deliberately doesn't see Config, so app.cpp's
+    // applyGameTuning pushes these after construction and whenever a toggle changes mid-session.
+    void setParticlesEnabled(bool on);                                 // off also clears live shards
+    void setRowShiftAnimEnabled(bool on) { rowShiftAnimEnabled = on; } // off: shift commits after one frame
 
     // Between-round row-shift animation (existing blocks slide down, new row slides in)
     bool isRowShiftAnimating() const { return rowShiftAnimating; }
@@ -124,17 +151,23 @@ private:
     // Row shift animation state
     bool rowShiftAnimating = false;
     double rowShiftTime = 0.0;
-    double rowShiftDuration = 1.0; // seconds
+    double rowShiftDuration = 1.0; // seconds; set per shift from rowShiftAnimEnabled (see .cpp)
     // True only on the frame the row shift starts; used to prevent first-frame advancement
     bool rowShiftJustStarted = false;
     std::vector<unsigned int> blocksPrevAnim;
     std::vector<unsigned int> blocksNextAnim;
+    // Effects settings (see the public setters)
+    bool rowShiftAnimEnabled = true;
+    bool particlesEnabled = true;
     // Particles storage
     std::vector<Particle> particles;
 
     // Emit a burst of particles when a block breaks (grid coordinates)
     void emitBlockBreakParticles(const Vec2D<int>& blockGridPos);
-    
+
+    // Sound-event accumulator (drained by main.cpp via drainSoundEvents)
+    GameSoundEvents soundEvents;
+
     // Loss state
     bool gameOver = false;
 };

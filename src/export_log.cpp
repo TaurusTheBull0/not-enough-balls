@@ -1,5 +1,6 @@
 #include "export_log.h"
 
+#include <cstring>
 #include <fstream>
 
 #if defined(PLATFORM_ANDROID)
@@ -86,5 +87,46 @@ bool exportGameRecord(const char* historyPath, long lineIndex, long id, std::str
     }
     outMsg = "Saved: " + outPath;
     return true;
+#endif
+}
+
+int exportAllGameRecords(const char* historyPath, std::string& outMsg) {
+#if defined(PLATFORM_ANDROID)
+    (void)historyPath;
+    outMsg = "Not supported";
+    return 0;
+#else
+    std::ifstream ifs(historyPath, std::ios::in | std::ios::binary);
+    if (!ifs) {
+        outMsg = "No games to export";
+        return 0;
+    }
+
+    std::error_code ec;
+    std::filesystem::create_directories(EXPORT_DIR, ec); // no-op if present; never throws
+
+    // Pull "key":<long> off a record line (the same key-scan loadHistory uses in game_log.cpp).
+    auto longAfter = [](const std::string& line, const char* keyWithColon, long def) -> long {
+        size_t k = line.find(keyWithColon);
+        if (k == std::string::npos) return def;
+        try { return std::stol(line.substr(k + std::strlen(keyWithColon))); } catch (...) { return def; }
+    };
+
+    int written = 0;
+    std::string line;
+    while (std::getline(ifs, line)) {
+        if (line.empty()) continue;
+        if (longAfter(line, "\"finalScore\":", 0) <= 0) continue; // abandoned bare header — skip
+        long id = longAfter(line, "\"id\":", -1);
+        if (id < 0) continue;
+        const std::string outPath = std::string(EXPORT_DIR) + "/not_enough_balls_game_" + std::to_string(id) + ".json";
+        std::ofstream ofs(outPath, std::ios::trunc | std::ios::binary);
+        if (!ofs) continue;
+        ofs << line << '\n';
+        ofs.flush();
+        if (ofs.good()) ++written;
+    }
+    outMsg = "Exported " + std::to_string(written) + (written == 1 ? " game" : " games");
+    return written;
 #endif
 }

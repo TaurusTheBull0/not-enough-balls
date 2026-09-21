@@ -2,11 +2,27 @@
 #include "game.h"
 #include "renderer.h"   // for app.renderer.reset() on Game Over
 #include "export_log.h" // exportGameRecord() for the History row's export button
+#include "settings.h"   // SETTINGS_RANGES / save + reset for the Settings screen
+#include "sound.h"      // uiClick() on every committed activation + the SOUND settings rows
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <string>
 
 namespace ui {
+
+// Touch-style press feedback. A phone has no hover: GetMousePosition() only reports where the
+// finger last was, so a bare CheckCollisionPointRec would leave whatever the finger last touched
+// permanently highlighted. Buttons therefore tint only while the pointer is actually held down on
+// them — highlight on press, not on hover. (Press/release HIT-TESTING still uses CheckCollisionPointRec
+// directly; this helper is only for the visual tint.)
+static bool pressedOver(Vector2 mp, Rectangle r) {
+    return IsMouseButtonDown(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(mp, r);
+}
+
+// One tap cue per COMMITTED activation (release-on-the-same-control, keyboard shortcut, etc.).
+// Sprinkled at each commit site because the chrome has no shared button funnel.
+static void uiClick() { sound::play(sound::Id::UiClick); }
 
 void drawShadowText(const char* text, int x, int y, float fontSize, float spacing,
                     Color fg, Color shadow, int dx, int dy) {
@@ -56,21 +72,33 @@ void drawGameOver(App& app, const Layout& lo) {
     int btnY = scoreY + (int)std::lround(ss.y) + std::max(20, (int)std::lround(lo.pxPerUnit));
     Rectangle r{ (float)btnX, (float)btnY, (float)btnW, (float)btnH };
     Vector2 mp = GetMousePosition();
-    bool hover = CheckCollisionPointRec(mp, r);
-    Color bg = hover ? Color{ 80, 80, 80, 255 } : Color{ 64, 64, 64, 255 };
+    bool over = CheckCollisionPointRec(mp, r); // pointer over the button (used by the click latch below)
+    Color bg = pressedOver(mp, r) ? Color{ 80, 80, 80, 255 } : Color{ 64, 64, 64, 255 };
     drawRoundedButton(r, "Back", bg, WHITE, 0.5f, 0.5f);
 
-    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && hover) {
+    // Auto-export result (the Settings toggle), e.g. "Saved: exports/not_enough_balls_game_12.json".
+    if (!app.gameOverExportMsg.empty()) {
+        int   efs = std::max(14, (int)std::lround(scoreSize * 0.5));
+        float esp = std::max(1.0f, (float)efs * 0.06f);
+        Vector2 esz = MeasureTextEx(GetFontDefault(), app.gameOverExportMsg.c_str(), (float)efs, esp);
+        int ey = btnY + btnH + std::max(10, (int)std::lround(lo.pxPerUnit * 0.25));
+        drawShadowText(app.gameOverExportMsg.c_str(), (GetScreenWidth() - (int)esz.x) / 2, ey,
+                       (float)efs, esp, Color{ 160, 160, 160, 255 }, BLACK, 1, 1);
+    }
+
+    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && over) {
         app.pressedGameOverBack = true;
     }
     if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) {
-        if (hover && app.pressedGameOverBack) {
+        if (over && app.pressedGameOverBack) {
+            uiClick();
             // Return to main menu: clear current game so there is nothing to continue
             app.game.reset();
             app.renderer.reset();
             app.gameStarted = false;
             app.confirmNewGame = false;
             app.confirmConsumeClick = false;
+            app.gameOverExportMsg.clear();
             app.screen = Screen::MainMenu;
         }
         app.pressedGameOverBack = false;
@@ -80,26 +108,26 @@ void drawGameOver(App& app, const Layout& lo) {
 void drawSpeedButtons(App& app, const Config& cfg, const Assets& assets, const Layout& lo) {
     if (!(app.screen == Screen::InGame && app.game && app.game->isVolleyInProgress() && !app.sprintActive)) return;
 
-    Vec2D<int> cellCenterWin = lo.viewToWin(Vec2D<double>(static_cast<double>(cfg.gridDim.x) - 0.5, static_cast<double>(cfg.gridDim.y) - 0.5));
+    // Settings: left-handed mode mirrors the button from the top-RIGHT buffer cell to the top-LEFT
+    // one (row gridDim.y-1 is the always-empty buffer, so both cells are guaranteed clear of blocks).
+    double bxView = cfg.leftHanded ? 0.5 : static_cast<double>(cfg.gridDim.x) - 0.5;
+    Vec2D<int> cellCenterWin = lo.viewToWin(Vec2D<double>(bxView, static_cast<double>(cfg.gridDim.y) - 0.5));
     int cellPx = static_cast<int>(std::round(app.game->getBlockWidth() * lo.pxPerUnit));
     const int btnSize = std::max(24, static_cast<int>(std::round(cellPx * 0.7)));
     const int bx = cellCenterWin.x - btnSize / 2;
     const int by = cellCenterWin.y - btnSize / 2;
-    if (!app.fastForwardActive) {
-        if (assets.fast.id != 0) {
-            const float iconSize = btnSize * 1.0f;
-            Rectangle src{ 0, 0, (float)assets.fast.width, (float)assets.fast.height };
-            Rectangle dst{ (float)bx + (btnSize - iconSize) * 0.5f, (float)by + (btnSize - iconSize) * 0.5f, iconSize, iconSize };
-            DrawTexturePro(assets.fast, src, dst, { 0, 0 }, 0.0f, WHITE);
-        }
-    } else if (app.sprintAvailable) {
-        if (assets.sprint.id != 0) {
-            const float iconSize = btnSize * 1.0f;
-            Rectangle src{ 0, 0, (float)assets.sprint.width, (float)assets.sprint.height };
-            Rectangle dst{ (float)bx + (btnSize - iconSize) * 0.5f, (float)by + (btnSize - iconSize) * 0.5f, iconSize, iconSize };
-            DrawTexturePro(assets.sprint, src, dst, { 0, 0 }, 0.0f, WHITE);
-        }
-    }
+    auto drawIcon = [&](const Texture2D& icon) {
+        if (icon.id == 0) return;
+        Rectangle src{ 0, 0, (float)icon.width, (float)icon.height };
+        Rectangle dst{ (float)bx, (float)by, (float)btnSize, (float)btnSize };
+        DrawTexturePro(icon, src, dst, { 0, 0 }, 0.0f, WHITE);
+    };
+    // Settings: Skip FF bypasses the fast-forward stage entirely — the button offers sprint the
+    // moment the volley starts (gameplay.cpp additionally ignores the FF factor under this flag).
+    const bool skipFF = cfg.sprintEnabled && cfg.skipFastForward;
+    if (skipFF)                       drawIcon(assets.sprint);
+    else if (!app.fastForwardActive)  drawIcon(assets.fast);
+    else if (app.sprintAvailable)     drawIcon(assets.sprint);
     if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
         Vector2 m = GetMousePosition();
         if (m.x >= bx && m.x <= bx + btnSize && m.y >= by && m.y <= by + btnSize) {
@@ -109,11 +137,17 @@ void drawSpeedButtons(App& app, const Config& cfg, const Assets& assets, const L
     if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) {
         Vector2 m = GetMousePosition();
         if (m.x >= bx && m.x <= bx + btnSize && m.y >= by && m.y <= by + btnSize && app.pressedSpeedButton) {
-            if (!app.fastForwardActive) {
+            if (skipFF) {
+                uiClick();
+                app.sprintActive = true;
+                app.fastForwardActive = false;
+            } else if (!app.fastForwardActive) {
+                uiClick();
                 app.fastForwardActive = true;
                 app.fastForwardTimer = 0.0;
                 app.sprintAvailable = false;
             } else if (app.sprintAvailable) {
+                uiClick();
                 app.sprintActive = true;
                 app.fastForwardActive = false;
             }
@@ -148,6 +182,7 @@ void drawInGameBackButton(App& app, const Config& cfg, const Assets& assets, con
     if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) {
         Vector2 m = GetMousePosition();
         if (m.x >= bx && m.x <= bx + btnSize && m.y >= by && m.y <= by + btnSize && app.pressedBackInGame) {
+            uiClick();
             // Preserve fast-forward state when returning to main menu
             app.sprintActive = false;
             app.isAiming = false;
@@ -190,13 +225,16 @@ void drawMainMenu(App& app, const Config& cfg, const Assets& assets, const Layou
     int btnH = std::max(36, std::min((int)std::lround(cellPx * 0.95), 112));
     int spacing = std::max(12, std::min((int)std::lround(cellPx * 0.4), 48));
     int btnW = std::min(std::max(240, (int)std::lround(lo.pxPerUnit * 4.0)), GetScreenWidth() - 80);
-    // One extra button on desktop only: the Debug page. Android drops it (the i==5 dispatch is #if'd
-    // out below), so numButtons stays 5 there and the layout re-centres for 5.
-    int numButtons = 5;
+    // One extra button on desktop only: the Debug page (Android drops it — the i==5 dispatch is
+    // #if'd out below). The five core buttons are ALWAYS centred as a block of five; the desktop
+    // Debug button is appended BELOW them and deliberately left OUT of the centring math, so its
+    // presence never shifts the other five up (Resume stays clear of the title logo either way).
+    const int coreButtons = 5;
+    int numButtons = coreButtons;
 #if !defined(PLATFORM_ANDROID)
-    numButtons = 6;
+    numButtons = coreButtons + 1; // + Debug, hung below the centred five
 #endif
-    int totalH = numButtons * btnH + (numButtons - 1) * spacing;
+    int totalH = coreButtons * btnH + (coreButtons - 1) * spacing; // centre on the five, not numButtons
     int startY = (GetScreenHeight() - totalH) / 2;
     startY += (int)std::lround(lo.pxPerUnit); // move buttons down by one view unit
     int cx = (GetScreenWidth() - btnW) / 2;
@@ -208,8 +246,8 @@ void drawMainMenu(App& app, const Config& cfg, const Assets& assets, const Layou
         int y = startY + i * (btnH + spacing);
         Rectangle r{ (float)cx, (float)y, (float)btnW, (float)btnH };
         Vector2 mp = GetMousePosition();
-        bool hover = enabled && CheckCollisionPointRec(mp, r);
-        Color bg = enabled ? (hover ? Color{ 80, 80, 80, 255 } : Color{ 64, 64, 64, 255 }) : Color{ 48, 48, 48, 255 };
+        bool pressed = enabled && pressedOver(mp, r);
+        Color bg = enabled ? (pressed ? Color{ 80, 80, 80, 255 } : Color{ 64, 64, 64, 255 }) : Color{ 48, 48, 48, 255 };
         Color fg = enabled ? WHITE : Color{ 160, 160, 160, 255 };
         drawRoundedButton(r, label, bg, fg, btnRoundness, 0.56f);
         // Press latch per button
@@ -220,6 +258,7 @@ void drawMainMenu(App& app, const Config& cfg, const Assets& assets, const Layou
         if (!app.confirmNewGame && IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) {
             Vector2 m = GetMousePosition();
             if (app.pressedMainMenuIndex == i && CheckCollisionPointRec(m, r) && enabled) {
+                uiClick();
                 if (i == 1) { // New Game: confirm only if a run exists
                     if (app.gameStarted) {
                         app.confirmNewGame = true;
@@ -240,6 +279,7 @@ void drawMainMenu(App& app, const Config& cfg, const Assets& assets, const Layou
                     app.screen = Screen::Customization;
                 } else if (i == 4) {
                     app.screen = Screen::Settings;
+                    app.settingsScrollReset = true; // reset scroll/latches/toast on entry
 #if !defined(PLATFORM_ANDROID)
                 } else if (i == 5) {
                     openDebug(app, cfg); // desktop-only Debug page (reads cfg.debugSourcePath)
@@ -289,9 +329,9 @@ void drawMainMenu(App& app, const Config& cfg, const Assets& assets, const Layou
         Rectangle rStart { (float)(dlgX + pad * 2 + btnW2), (float)btnY, (float)btnW2, (float)btnH2 };
         {
             Vector2 mp = GetMousePosition();
-            Color bgC = CheckCollisionPointRec(mp, rCancel) ? Color{ 80, 80, 80, 255 } : Color{ 64, 64, 64, 255 };
+            Color bgC = pressedOver(mp, rCancel) ? Color{ 80, 80, 80, 255 } : Color{ 64, 64, 64, 255 };
             drawRoundedButton(rCancel, "Cancel", bgC, WHITE, 0.5f, 0.5f);
-            Color bgS = CheckCollisionPointRec(mp, rStart) ? Color{ 80, 80, 80, 255 } : Color{ 64, 64, 64, 255 };
+            Color bgS = pressedOver(mp, rStart) ? Color{ 80, 80, 80, 255 } : Color{ 64, 64, 64, 255 };
             drawRoundedButton(rStart, "Start New", bgS, WHITE, 0.5f, 0.5f);
         }
 
@@ -310,10 +350,12 @@ void drawMainMenu(App& app, const Config& cfg, const Assets& assets, const Layou
             if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) {
                 Vector2 m = GetMousePosition();
                 if (app.pressedModalButton == 2 && CheckCollisionPointRec(m, rStart)) {
+                    uiClick();
                     startNewGame(app, cfg);
                     app.confirmNewGame = false;
                     app.screen = Screen::InGame;
                 } else if (app.pressedModalButton == 1 && CheckCollisionPointRec(m, rCancel)) {
+                    uiClick();
                     app.confirmNewGame = false;
                 }
                 app.pressedModalButton = 0;
@@ -322,17 +364,19 @@ void drawMainMenu(App& app, const Config& cfg, const Assets& assets, const Layou
 
         // Keyboard shortcuts
         if (IsKeyPressed(KEY_ENTER)) {
+            uiClick();
             startNewGame(app, cfg);
             app.confirmNewGame = false;
             app.screen = Screen::InGame;
         } else if (IsKeyPressed(KEY_ESCAPE)) {
+            uiClick();
             app.confirmNewGame = false;
         }
     }
 }
 
 void drawPlaceholder(App& app, const Assets& assets, const Layout& lo) {
-    if (!(app.screen == Screen::Customization || app.screen == Screen::Settings)) return;
+    if (app.screen != Screen::Customization) return; // Settings has a real page now (drawSettings)
 
     const int    sw  = GetScreenWidth();
     const double ppu = lo.pxPerUnit;
@@ -355,13 +399,14 @@ void drawPlaceholder(App& app, const Assets& assets, const Layout& lo) {
     }
     if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) {
         if (app.pressedBackSimple && CheckCollisionPointRec(mp, backRect)) {
+            uiClick();
             app.screen = Screen::MainMenu;
         }
         app.pressedBackSimple = false;
     }
 
     // Title centered in the top bar (matches History).
-    const char* title = (app.screen == Screen::Customization) ? "Customization" : "Settings";
+    const char* title = "Customization";
     int   tfs = std::max(22, std::min((int)std::lround(ppu * 0.5), 64));
     float tsp = std::max(1.0f, (float)tfs * 0.06f);
     Vector2 tsz = MeasureTextEx(GetFontDefault(), title, (float)tfs, tsp);
@@ -408,8 +453,8 @@ static ModalResult drawConfirmModal(const Layout& lo, const std::vector<std::str
     Rectangle rC{ (float)(dlgX + pad), (float)btnY, (float)btnW, (float)btnH };
     Rectangle rO{ (float)(dlgX + pad * 2 + btnW), (float)btnY, (float)btnW, (float)btnH };
     Vector2 mp = GetMousePosition();
-    drawRoundedButton(rC, cancelLabel, CheckCollisionPointRec(mp, rC) ? Color{ 80,80,80,255 } : Color{ 64,64,64,255 }, WHITE, 0.5f, 0.5f);
-    drawRoundedButton(rO, okLabel,     CheckCollisionPointRec(mp, rO) ? Color{ 80,80,80,255 } : Color{ 64,64,64,255 }, WHITE, 0.5f, 0.5f);
+    drawRoundedButton(rC, cancelLabel, pressedOver(mp, rC) ? Color{ 80,80,80,255 } : Color{ 64,64,64,255 }, WHITE, 0.5f, 0.5f);
+    drawRoundedButton(rO, okLabel,     pressedOver(mp, rO) ? Color{ 80,80,80,255 } : Color{ 64,64,64,255 }, WHITE, 0.5f, 0.5f);
 
     ModalResult res = ModalResult::None;
     if (consumeClick) {
@@ -428,6 +473,7 @@ static ModalResult drawConfirmModal(const Layout& lo, const std::vector<std::str
     }
     if (IsKeyPressed(KEY_ENTER)) res = ModalResult::Confirm;
     else if (IsKeyPressed(KEY_ESCAPE)) res = ModalResult::Cancel;
+    if (res != ModalResult::None) uiClick(); // one shared cue for every confirm modal's resolve
     return res;
 }
 
@@ -483,6 +529,7 @@ void drawHistory(App& app, const Config& cfg, const Assets& assets, const Layout
         }
         if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) {
             if (app.pressedHistoryBack && CheckCollisionPointRec(mp, backRect)) {
+                uiClick();
                 app.screen = Screen::MainMenu;
             }
             app.pressedHistoryBack = false;
@@ -522,6 +569,7 @@ void drawHistory(App& app, const Config& cfg, const Assets& assets, const Layout
         if (CheckCollisionPointRec(mp, endedHeader)) rel = 0;
         else if (CheckCollisionPointRec(mp, scoreHeader)) rel = 1;
         if (rel != -1 && app.pressedHistoryHeader == rel) {
+            uiClick();
             if (rel == app.historySortColumn) {
                 app.historySortDescending = !app.historySortDescending; // toggle direction
             } else {
@@ -615,6 +663,7 @@ void drawHistory(App& app, const Config& cfg, const Assets& assets, const Layout
                     CheckCollisionPointRec(mp, listRect) && n > 0) {
                     int row = (int)std::floor(((float)mp.y - (float)listTop + app.historyScroll) / (float)rowH);
                     if (row >= 0 && row < n) {
+                        uiClick(); // any row tap commits one of the four actions below
                         if (mp.x >= (float)favX && mp.x < (float)(favX + actBtn)) {
                             // Favorite toggle: no confirmation; flip + re-pin in place, keeping scroll.
                             HistoryEntry& he = app.historyEntries[(size_t)row];
@@ -791,6 +840,7 @@ void drawReplay(App& app, const Config& cfg, const Assets& assets, const Layout&
             app.pressedReplayBack = true;
         if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) {
             if (app.pressedReplayBack && CheckCollisionPointRec(mp, backRect)) {
+                uiClick();
                 app.confirmExitReplay = true;
                 app.confirmExitConsumeClick = true;
             }
@@ -831,8 +881,8 @@ void drawReplay(App& app, const Config& cfg, const Assets& assets, const Layout&
     Rectangle laRect{ (float)pad, (float)(sliderCY - arrowW / 2), (float)arrowW, (float)arrowW };
     Rectangle raRect{ (float)(sw - pad - arrowW), (float)(sliderCY - arrowW / 2), (float)arrowW, (float)arrowW };
     bool laOn = (cur > 0), raOn = (cur < n - 1);
-    Color laCol = laOn ? (CheckCollisionPointRec(mp, laRect) ? Color{ 230,230,230,255 } : WHITE) : Color{ 90,90,90,255 };
-    Color raCol = raOn ? (CheckCollisionPointRec(mp, raRect) ? Color{ 230,230,230,255 } : WHITE) : Color{ 90,90,90,255 };
+    Color laCol = laOn ? (pressedOver(mp, laRect) ? Color{ 230,230,230,255 } : WHITE) : Color{ 90,90,90,255 };
+    Color raCol = raOn ? (pressedOver(mp, raRect) ? Color{ 230,230,230,255 } : WHITE) : Color{ 90,90,90,255 };
     {
         float acy = (float)sliderCY, as = arrowW * 0.28f;
         float lx = laRect.x + arrowW * 0.5f;
@@ -862,15 +912,15 @@ void drawReplay(App& app, const Config& cfg, const Assets& assets, const Layout&
         }
         if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) {
             if (app.pressedReplayArrow == 0 && CheckCollisionPointRec(mp, laRect) && app.replayRound > 0) {
-                app.replayRound--; app.replayNeedsApply = true;
+                uiClick(); app.replayRound--; app.replayNeedsApply = true;
             } else if (app.pressedReplayArrow == 1 && CheckCollisionPointRec(mp, raRect) && app.replayRound < n - 1) {
-                app.replayRound++; app.replayNeedsApply = true;
+                uiClick(); app.replayRound++; app.replayNeedsApply = true;
             }
             app.pressedReplayArrow = -1;
         }
         // Keyboard arrows for fine control
-        if (IsKeyPressed(KEY_LEFT)  && app.replayRound > 0)     { app.replayRound--; app.replayNeedsApply = true; }
-        if (IsKeyPressed(KEY_RIGHT) && app.replayRound < n - 1) { app.replayRound++; app.replayNeedsApply = true; }
+        if (IsKeyPressed(KEY_LEFT)  && app.replayRound > 0)     { uiClick(); app.replayRound--; app.replayNeedsApply = true; }
+        if (IsKeyPressed(KEY_RIGHT) && app.replayRound < n - 1) { uiClick(); app.replayRound++; app.replayNeedsApply = true; }
     }
 
     // --- Exit confirmation -> back to History ---
@@ -916,7 +966,7 @@ void drawDebug(App& app, const Config& cfg, const Assets& assets, const Layout& 
     if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(mp, backRect))
         app.pressedDebugBack = true;
     if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) {
-        if (app.pressedDebugBack && CheckCollisionPointRec(mp, backRect)) { exitDebug(app); return; }
+        if (app.pressedDebugBack && CheckCollisionPointRec(mp, backRect)) { uiClick(); exitDebug(app); return; }
         app.pressedDebugBack = false;
     }
 
@@ -978,7 +1028,7 @@ void drawDebug(App& app, const Config& cfg, const Assets& assets, const Layout& 
     {
         Texture2D icon = app.debugPlaying ? assets.pause : assets.play;
         Color tint = !hasShot ? Color{ 90,90,90,255 }
-                              : (CheckCollisionPointRec(mp, playRect) ? Color{ 230,230,230,255 } : WHITE);
+                              : (pressedOver(mp, playRect) ? Color{ 230,230,230,255 } : WHITE);
         if (icon.id != 0) {
             Rectangle src{ 0,0,(float)icon.width,(float)icon.height };
             DrawTexturePro(icon, src, playRect, { 0,0 }, 0.0f, tint);
@@ -1015,8 +1065,8 @@ void drawDebug(App& app, const Config& cfg, const Assets& assets, const Layout& 
     Rectangle laRect{ (float)pad, (float)(sliderCY - arrowW / 2), (float)arrowW, (float)arrowW };
     Rectangle raRect{ (float)(sw - pad - arrowW), (float)(sliderCY - arrowW / 2), (float)arrowW, (float)arrowW };
     bool laOn = (cur > 0), raOn = (cur < n - 1);
-    Color laCol = laOn ? (CheckCollisionPointRec(mp, laRect) ? Color{ 230,230,230,255 } : WHITE) : Color{ 90,90,90,255 };
-    Color raCol = raOn ? (CheckCollisionPointRec(mp, raRect) ? Color{ 230,230,230,255 } : WHITE) : Color{ 90,90,90,255 };
+    Color laCol = laOn ? (pressedOver(mp, laRect) ? Color{ 230,230,230,255 } : WHITE) : Color{ 90,90,90,255 };
+    Color raCol = raOn ? (pressedOver(mp, raRect) ? Color{ 230,230,230,255 } : WHITE) : Color{ 90,90,90,255 };
     {
         float acy = (float)sliderCY, as = arrowW * 0.28f;
         if (assets.reverse.id != 0) {
@@ -1040,10 +1090,10 @@ void drawDebug(App& app, const Config& cfg, const Assets& assets, const Layout& 
     if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(mp, playRect))
         app.pressedDebugPlay = true;
     if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) {
-        if (app.pressedDebugPlay && CheckCollisionPointRec(mp, playRect) && hasShot) toggleDebugPlay(app, cfg);
+        if (app.pressedDebugPlay && CheckCollisionPointRec(mp, playRect) && hasShot) { uiClick(); toggleDebugPlay(app, cfg); }
         app.pressedDebugPlay = false;
     }
-    if (IsKeyPressed(KEY_SPACE) && hasShot) toggleDebugPlay(app, cfg);
+    if (IsKeyPressed(KEY_SPACE) && hasShot) { uiClick(); toggleDebugPlay(app, cfg); }
 
     // Round slider drag / click-to-jump. Changing round re-seeds (applyDebugRound) and stops playback.
     Rectangle trackHit{ (float)trackX, (float)(sliderCY - arrowW), (float)trackW, (float)(arrowW * 2) };
@@ -1064,15 +1114,575 @@ void drawDebug(App& app, const Config& cfg, const Assets& assets, const Layout& 
     }
     if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) {
         if (app.pressedDebugArrow == 0 && CheckCollisionPointRec(mp, laRect) && app.debugRound > 0) {
-            app.debugRound--; app.debugNeedsApply = true;
+            uiClick(); app.debugRound--; app.debugNeedsApply = true;
         } else if (app.pressedDebugArrow == 1 && CheckCollisionPointRec(mp, raRect) && app.debugRound < n - 1) {
-            app.debugRound++; app.debugNeedsApply = true;
+            uiClick(); app.debugRound++; app.debugNeedsApply = true;
         }
         app.pressedDebugArrow = -1;
     }
     // Keyboard arrows for round scrub.
-    if (IsKeyPressed(KEY_LEFT)  && app.debugRound > 0)     { app.debugRound--; app.debugNeedsApply = true; }
-    if (IsKeyPressed(KEY_RIGHT) && app.debugRound < n - 1) { app.debugRound++; app.debugNeedsApply = true; }
+    if (IsKeyPressed(KEY_LEFT)  && app.debugRound > 0)     { uiClick(); app.debugRound--; app.debugNeedsApply = true; }
+    if (IsKeyPressed(KEY_RIGHT) && app.debugRound < n - 1) { uiClick(); app.debugRound++; app.debugNeedsApply = true; }
+}
+
+// ─── Settings screen ────────────────────────────────────────────────────────────────────────────
+
+// One row of the Settings page. The list is rebuilt every frame (buildSettingsRows), so conditional
+// rows — Sprint unlock hides while Sprint is off; the export rows are desktop-only — simply fall
+// out of the build instead of needing enable flags.
+enum class SRowKind { Header, Number, Toggle, Choice, Button, Readout };
+enum class SRowId {
+    None, SpeedMult, FfPerScore, SprintOn, SkipFf, SprintUnlock, FfReadout,
+    SoundOn, SoundVolume,
+    ParticlesOn, RowShiftAnim, TargetFps, FpsOverlay, LeftHanded,
+    AutoExport, ExportAll, ClearHistory, ResetAll,
+    SprintIters, StatsOverlay
+};
+struct SettingsRowDef {
+    SRowKind kind = SRowKind::Header;
+    SRowId   id   = SRowId::None;
+    const char* label = "";
+    double* dv = nullptr;          // Number rows bind a double Config field...
+    int*    iv = nullptr;          // ...or an int one (sprintMaxIters); Choice uses iv (targetFps)
+    bool*   bv = nullptr;          // Toggle rows
+    NumRange range{ 0.0, 0.0, 1.0 };
+    double  defNum  = 0.0;         // default value (Number/Choice)
+    bool    defBool = false;       // default value (Toggle)
+    const char* btnLabel = "";     // Button rows: the caption on the right-side button
+};
+
+// Decimal places implied by a slider step (0.5 -> 1, 0.005 -> 3, 20000 -> 0), so every value
+// readout shows exactly the tuning granularity — no more, no less.
+static int stepDecimals(double step) {
+    int d = 0;
+    while (d < 6 && std::fabs(step - std::round(step)) > 1e-9) { step *= 10.0; ++d; }
+    return d;
+}
+static void fmtSettingValue(char* buf, size_t n, const SettingsRowDef& d, double v) {
+    if (d.iv) std::snprintf(buf, n, "%d", (int)std::lround(v));
+    else      std::snprintf(buf, n, "%.*f", stepDecimals(d.range.step), v);
+}
+static void fmtSettingDefault(char* buf, size_t n, const SettingsRowDef& d) {
+    if (d.iv) std::snprintf(buf, n, "(default %d)", (int)std::lround(d.defNum));
+    else      std::snprintf(buf, n, "(default %.*f)", stepDecimals(d.range.step), d.defNum);
+}
+
+static std::vector<SettingsRowDef> buildSettingsRows(Config& cfg) {
+    static const Config DEF{}; // built-in defaults, for the "(default X)" hints + per-row reset
+    const SettingsRanges& R = SETTINGS_RANGES;
+    std::vector<SettingsRowDef> rows;
+    auto header = [&](const char* l) {
+        SettingsRowDef d; d.kind = SRowKind::Header; d.label = l; rows.push_back(d);
+    };
+    auto number = [&](SRowId id, const char* l, double* v, const NumRange& r, double def) {
+        SettingsRowDef d; d.kind = SRowKind::Number; d.id = id; d.label = l; d.dv = v; d.range = r; d.defNum = def; rows.push_back(d);
+    };
+    auto numberI = [&](SRowId id, const char* l, int* v, const NumRange& r, int def) {
+        SettingsRowDef d; d.kind = SRowKind::Number; d.id = id; d.label = l; d.iv = v; d.range = r; d.defNum = (double)def; rows.push_back(d);
+    };
+    auto toggle = [&](SRowId id, const char* l, bool* v, bool def) {
+        SettingsRowDef d; d.kind = SRowKind::Toggle; d.id = id; d.label = l; d.bv = v; d.defBool = def; rows.push_back(d);
+    };
+    auto choice = [&](SRowId id, const char* l, int* v, int def) {
+        SettingsRowDef d; d.kind = SRowKind::Choice; d.id = id; d.label = l; d.iv = v; d.defNum = (double)def; rows.push_back(d);
+    };
+    auto button = [&](SRowId id, const char* l, const char* btn) {
+        SettingsRowDef d; d.kind = SRowKind::Button; d.id = id; d.label = l; d.btnLabel = btn; rows.push_back(d);
+    };
+    auto readout = [&](SRowId id) {
+        SettingsRowDef d; d.kind = SRowKind::Readout; d.id = id; rows.push_back(d);
+    };
+
+    header("SPEED & FAST-FORWARD");
+    number (SRowId::SpeedMult,   "Base speed",   &cfg.speedMultiplier, R.speedMultiplier, DEF.speedMultiplier);
+    number (SRowId::FfPerScore,  "FF per score", &cfg.ffPerScore,      R.ffPerScore,      DEF.ffPerScore);
+    toggle (SRowId::SprintOn,    "Sprint",       &cfg.sprintEnabled,   DEF.sprintEnabled);
+    if (cfg.sprintEnabled) { // dependent settings: hidden while their parent toggle is off
+        toggle(SRowId::SkipFf, "Skip FF (instant sprint)", &cfg.skipFastForward, DEF.skipFastForward);
+        if (!cfg.skipFastForward) // the unlock hold-time is moot when FF is skipped entirely
+            number(SRowId::SprintUnlock, "Sprint unlock (s)", &cfg.sprintUnlockSeconds, R.sprintUnlockSeconds, DEF.sprintUnlockSeconds);
+    }
+    readout(SRowId::FfReadout);
+
+    header("SOUND");
+    toggle (SRowId::SoundOn, "Sound", &cfg.soundEnabled, DEF.soundEnabled);
+    if (cfg.soundEnabled) // volume is moot while sound is off (the sprint-row hide pattern)
+        numberI(SRowId::SoundVolume, "Volume (%)", &cfg.soundVolume, R.soundVolume, DEF.soundVolume);
+
+    header("EFFECTS & DISPLAY");
+    toggle (SRowId::ParticlesOn,  "Particles",           &cfg.particlesEnabled,    DEF.particlesEnabled);
+    toggle (SRowId::RowShiftAnim, "Row-shift animation", &cfg.rowShiftAnimEnabled, DEF.rowShiftAnimEnabled);
+    choice (SRowId::TargetFps,    "Target FPS",          &cfg.targetFps,           DEF.targetFps);
+    toggle (SRowId::FpsOverlay,   "FPS overlay",         &cfg.fpsOverlay,          DEF.fpsOverlay);
+    toggle (SRowId::LeftHanded,   "Left-handed mode",    &cfg.leftHanded,          DEF.leftHanded);
+
+    header("DATA");
+#if !defined(PLATFORM_ANDROID)
+    // Desktop-only rows (the same hide pattern as the main menu's Debug entry): on Android a SAF
+    // create-document picker per record would be unusable.
+    toggle (SRowId::AutoExport,   "Auto-export finished games", &cfg.autoExportFinishedGames, DEF.autoExportFinishedGames);
+    button (SRowId::ExportAll,    "Export all games",   "Export");
+#endif
+    button (SRowId::ClearHistory, "Clear history",      "Clear");
+    button (SRowId::ResetAll,     "Reset all settings", "Reset");
+
+    header("ADVANCED");
+    // (No sprint-step row: sprintDtStep is a fixed engine constant — it bounds sprint's
+    // event-ordering fidelity, so the player must not control it. See settings.h / AGENTS.md §6.)
+    numberI(SRowId::SprintIters,  "Sprint max iters",     &cfg.sprintMaxIters, R.sprintMaxIters, DEF.sprintMaxIters);
+    toggle (SRowId::StatsOverlay, "Engine stats overlay", &cfg.statsOverlay,   DEF.statsOverlay);
+    return rows;
+}
+
+void drawSettings(App& app, Config& cfg, const Assets& assets, const Layout& lo) {
+    if (app.screen != Screen::Settings) return;
+
+    // Entry reset (the main-menu Settings button sets the flag).
+    if (app.settingsScrollReset) {
+        app.settingsScroll = 0.0f;
+        app.settingsDragging = false;
+        app.settingsActiveSlider = -1;
+        app.pressedSettingsBack = false;
+        app.settingsToastMsg.clear();
+        app.settingsScrollReset = false;
+    }
+
+    const int    sw  = GetScreenWidth();
+    const int    sh  = GetScreenHeight();
+    const double ppu = lo.pxPerUnit;
+    const int    pad = std::max(12, (int)std::lround(ppu * 0.25));
+    const int    innerPad = std::max(8, (int)std::lround(ppu * 0.18));
+    const Color  lblDim{ 150, 150, 150, 255 };
+    const Color  accent{ 255, 200, 60, 255 }; // the History favorite gold, here the "non-default" marker
+    Vector2 mp = GetMousePosition();
+    const bool modalUp = app.confirmClearHistory || app.confirmExportAll || app.confirmResetSettings;
+
+    std::vector<SettingsRowDef> rows = buildSettingsRows(cfg);
+    const int n = (int)rows.size();
+
+    // --- Top bar geometry (identical to History) + back input ---
+    int bb    = std::max(28, (int)std::lround(ppu * 0.6));
+    int backX = pad;
+    int backY = std::max(pad, (lo.gridY - bb) / 2);
+    Rectangle backRect{ (float)backX, (float)backY, (float)bb, (float)bb };
+    if (!modalUp) {
+        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(mp, backRect))
+            app.pressedSettingsBack = true;
+        if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) {
+            if (app.pressedSettingsBack && CheckCollisionPointRec(mp, backRect)) {
+                uiClick();
+                app.settingsDragging = false;   // press-latch hygiene on the screen switch
+                app.settingsActiveSlider = -1;
+                app.screen = Screen::MainMenu;
+            }
+            app.pressedSettingsBack = false;
+        }
+    }
+
+    // --- Row geometry: variable heights -> prefix-sum offsets ---
+    int listX = pad;
+    int listW = sw - 2 * pad;
+    int listTop = backY + bb + std::max(pad, (int)std::lround(ppu * 0.3));
+    int bottomMargin = std::max(pad, (int)std::lround(ppu * 0.5));
+    int listH = std::max(0, (sh - bottomMargin) - listTop);
+    int rowFS = std::max(14, std::min((int)std::lround(ppu * 0.30), 40));
+    float rowSpacing = std::max(1.0f, (float)rowFS * 0.06f);
+    int hintFS = std::max(11, (int)std::lround(rowFS * 0.72));
+    float hintSp = std::max(1.0f, (float)hintFS * 0.06f);
+
+    int hHeader = std::max(30, (int)std::lround(ppu * 0.55));
+    int hNumber = std::max(64, (int)std::lround(ppu * 1.35)); // two visual lines: label/value + slider
+    int hPlain  = std::max(40, (int)std::lround(ppu * 0.8));  // the History row height
+    auto rowHeight = [&](const SettingsRowDef& d) -> int {
+        switch (d.kind) {
+            case SRowKind::Header:  return hHeader;
+            case SRowKind::Number:  return hNumber;
+            case SRowKind::Readout: return std::max(24, (int)std::lround(hPlain * 0.7));
+            default:                return hPlain;
+        }
+    };
+    std::vector<int> rowY((size_t)n + 1, 0);
+    for (int i = 0; i < n; ++i) rowY[(size_t)i + 1] = rowY[(size_t)i] + rowHeight(rows[(size_t)i]);
+    float contentH = (float)rowY[(size_t)n];
+    float maxScroll = std::max(0.0f, contentH - (float)listH);
+    Rectangle listRect{ (float)listX, (float)listTop, (float)listW, (float)listH };
+    auto rowTopY = [&](int i) -> float { return (float)listTop - app.settingsScroll + (float)rowY[(size_t)i]; };
+    auto rowAt = [&](float my) -> int {
+        float rel = my - (float)listTop + app.settingsScroll;
+        if (rel < 0.0f || rel >= contentH) return -1;
+        for (int i = 0; i < n; ++i) if (rel < (float)rowY[(size_t)i + 1]) return i;
+        return -1;
+    };
+
+    // Per-kind control geometry, computed identically for drawing and hit-testing.
+    struct NumRects { Rectangle minus, plus, track, trackHit, reset; bool modified; int line1Y; };
+    auto numberRects = [&](const SettingsRowDef& d, float ry) -> NumRects {
+        NumRects g{};
+        g.line1Y = (int)ry + std::max(4, (int)std::lround(hNumber * 0.10));
+        int line2CY = (int)ry + (int)std::lround(hNumber * 0.70);
+        int bs  = std::max(24, (int)std::lround(hNumber * 0.36));
+        int gap = std::max(10, (int)std::lround(ppu * 0.2));
+        g.minus = Rectangle{ (float)(listX + innerPad), (float)(line2CY - bs / 2), (float)bs, (float)bs };
+        g.plus  = Rectangle{ (float)(listX + listW - innerPad - bs), (float)(line2CY - bs / 2), (float)bs, (float)bs };
+        float tx = g.minus.x + (float)bs + (float)gap;
+        float tw = std::max(1.0f, g.plus.x - (float)gap - tx);
+        g.track    = Rectangle{ tx, (float)(line2CY - 2), tw, 4.0f };
+        g.trackHit = Rectangle{ tx - 6.0f, (float)(line2CY - bs / 2), tw + 12.0f, (float)bs };
+        double v = d.dv ? *d.dv : (double)*d.iv;
+        g.modified = std::fabs(v - d.defNum) > d.range.step * 0.5;
+        if (g.modified) {
+            // The gold dot + "(default X)" hint sit left of the value; together they are the
+            // per-row reset tap target.
+            char vb[32], hb[48];
+            fmtSettingValue(vb, sizeof vb, d, v);
+            fmtSettingDefault(hb, sizeof hb, d);
+            Vector2 vsz = MeasureTextEx(GetFontDefault(), vb, (float)rowFS, rowSpacing);
+            Vector2 hsz = MeasureTextEx(GetFontDefault(), hb, (float)hintFS, hintSp);
+            float dotR = std::max(3.0f, (float)hintFS * 0.18f);
+            float hx = (float)(listX + listW - innerPad) - vsz.x - (float)std::max(8, rowFS / 2) - hsz.x;
+            g.reset = Rectangle{ hx - dotR * 4.0f, (float)g.line1Y - 4.0f, hsz.x + dotR * 4.0f, (float)rowFS + 8.0f };
+        }
+        return g;
+    };
+    auto rightCtlRect = [&](const SettingsRowDef& d, float ry) -> Rectangle {
+        int rh = rowHeight(d);
+        int h  = std::max(24, (int)std::lround(hPlain * 0.55));
+        int w  = (d.kind == SRowKind::Toggle) ? std::max(56, (int)std::lround(ppu * 0.95))
+                                              : std::max(100, (int)std::lround(ppu * 1.7));
+        return Rectangle{ (float)(listX + listW - innerPad - w), ry + (float)(rh - h) * 0.5f, (float)w, (float)h };
+    };
+
+    auto snapToStep = [](double v, const NumRange& r) -> double {
+        double snapped = r.min + std::round((v - r.min) / r.step) * r.step;
+        return std::clamp(snapped, r.min, r.max);
+    };
+    auto numGet = [](const SettingsRowDef& d) -> double { return d.dv ? *d.dv : (double)*d.iv; };
+    auto numSet = [](const SettingsRowDef& d, double v) { if (d.dv) *d.dv = v; else *d.iv = (int)std::lround(v); };
+
+    // The single change funnel: push side effects where a setting needs applying beyond the Config
+    // field itself, then persist write-through (commit=false while a slider drags: cfg updates live,
+    // the disk write waits for release).
+    auto applySettingChange = [&](SRowId id, bool commit) {
+        switch (id) {
+            case SRowId::ParticlesOn:
+            case SRowId::RowShiftAnim:
+                if (app.game) applyGameTuning(*app.game, cfg); // replay/debug Games are rebuilt on entry
+                break;
+            case SRowId::TargetFps:
+                SetTargetFPS(cfg.targetFps); // 0 = uncapped
+                break;
+            case SRowId::SoundOn:
+            case SRowId::SoundVolume:
+                sound::applyVolume(cfg); // runs on commit=false too, so a slider drag is heard live
+                break;
+            default: break; // everything else is read live from cfg
+        }
+        if (commit) saveSettings(cfg);
+    };
+
+    // --- Input (all gated while a modal is up) ---
+    if (!modalUp) {
+        float wheel = GetMouseWheelMove();
+        if (wheel != 0.0f) app.settingsScroll -= wheel * (float)hPlain * 3.0f;
+
+        // A press on a Number row's slider track captures the slider (horizontal drag); a press
+        // anywhere else in the list starts a touch-style scroll drag whose near-stationary release
+        // counts as a tap — exactly the History-row model.
+        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(mp, listRect)) {
+            int r = rowAt(mp.y);
+            bool captured = false;
+            if (r >= 0 && rows[(size_t)r].kind == SRowKind::Number) {
+                NumRects g = numberRects(rows[(size_t)r], rowTopY(r));
+                if (CheckCollisionPointRec(mp, g.trackHit)) {
+                    app.settingsActiveSlider = r;
+                    captured = true;
+                }
+            }
+            if (!captured) {
+                app.settingsDragging = true;
+                app.settingsDragAnchorMouseY = mp.y;
+                app.settingsDragAnchorScroll = app.settingsScroll;
+            }
+        }
+        if (app.settingsActiveSlider >= 0 && app.settingsActiveSlider < n &&
+            rows[(size_t)app.settingsActiveSlider].kind == SRowKind::Number) {
+            const SettingsRowDef& d = rows[(size_t)app.settingsActiveSlider];
+            NumRects g = numberRects(d, rowTopY(app.settingsActiveSlider));
+            if (IsMouseButtonDown(MOUSE_BUTTON_LEFT)) {
+                float f = std::clamp((mp.x - g.track.x) / g.track.width, 0.0f, 1.0f);
+                double v = snapToStep(d.range.min + (double)f * (d.range.max - d.range.min), d.range);
+                if (v != numGet(d)) { numSet(d, v); applySettingChange(d.id, false); }
+            }
+            if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) {
+                applySettingChange(d.id, true); // persist once, on release
+                uiClick(); // release-only (no per-step drag noise); on the Volume row this previews the new level
+                app.settingsActiveSlider = -1;
+            }
+        } else {
+            app.settingsActiveSlider = -1;
+        }
+        if (app.settingsDragging) {
+            if (IsMouseButtonDown(MOUSE_BUTTON_LEFT))
+                app.settingsScroll = app.settingsDragAnchorScroll - (mp.y - app.settingsDragAnchorMouseY);
+            if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) {
+                if (std::fabs(mp.y - app.settingsDragAnchorMouseY) < 6.0f && CheckCollisionPointRec(mp, listRect)) {
+                    int r = rowAt(mp.y);
+                    if (r >= 0) {
+                        const SettingsRowDef& d = rows[(size_t)r];
+                        float ry = rowTopY(r);
+                        if (d.kind == SRowKind::Number) {
+                            NumRects g = numberRects(d, ry);
+                            double v = numGet(d);
+                            auto commitNum = [&](double nv) {
+                                nv = snapToStep(nv, d.range);
+                                if (nv != numGet(d)) { numSet(d, nv); applySettingChange(d.id, true); uiClick(); }
+                            };
+                            if (CheckCollisionPointRec(mp, g.minus))                  commitNum(v - d.range.step);
+                            else if (CheckCollisionPointRec(mp, g.plus))              commitNum(v + d.range.step);
+                            else if (g.modified && CheckCollisionPointRec(mp, g.reset)) commitNum(d.defNum);
+                        } else if (d.kind == SRowKind::Toggle && CheckCollisionPointRec(mp, rightCtlRect(d, ry))) {
+                            *d.bv = !*d.bv;
+                            applySettingChange(d.id, true);
+                            uiClick(); // after the volume side effect: muting is silent, unmuting clicks
+                        } else if (d.kind == SRowKind::Choice && CheckCollisionPointRec(mp, rightCtlRect(d, ry))) {
+                            int cur = 0;
+                            for (int c = 0; c < SETTINGS_FPS_CHOICE_COUNT; ++c)
+                                if (SETTINGS_FPS_CHOICES[c] == *d.iv) { cur = c; break; }
+                            *d.iv = SETTINGS_FPS_CHOICES[(cur + 1) % SETTINGS_FPS_CHOICE_COUNT];
+                            applySettingChange(d.id, true);
+                            uiClick();
+                        } else if (d.kind == SRowKind::Button && CheckCollisionPointRec(mp, rightCtlRect(d, ry))) {
+                            uiClick();
+                            if (d.id == SRowId::ExportAll)    { app.confirmExportAll    = true; app.confirmExportAllConsumeClick = true; }
+                            if (d.id == SRowId::ClearHistory) { app.confirmClearHistory = true; app.confirmClearConsumeClick     = true; }
+                            if (d.id == SRowId::ResetAll)     { app.confirmResetSettings = true; app.confirmResetConsumeClick    = true; }
+                        }
+                    }
+                }
+                app.settingsDragging = false;
+            }
+        }
+    }
+    app.settingsScroll = std::clamp(app.settingsScroll, 0.0f, maxScroll);
+
+    // --- Rows ---
+    for (int i = 0; i < n; ++i) {
+        const SettingsRowDef& d = rows[(size_t)i];
+        float ry = rowTopY(i);
+        int rh = rowHeight(d);
+        if (ry + (float)rh < (float)listTop || ry > (float)(listTop + listH)) continue; // cull off-screen
+        int tyC = (int)ry + (rh - rowFS) / 2;
+        switch (d.kind) {
+        case SRowKind::Header: {
+            int hfs = std::max(13, (int)std::lround(rowFS * 0.8));
+            drawShadowText(d.label, listX + innerPad, (int)ry + rh - hfs - 6, (float)hfs,
+                           std::max(1.0f, (float)hfs * 0.1f), Color{ 190, 190, 190, 255 }, BLACK, 1, 1);
+            DrawRectangle(listX, (int)ry + rh - 2, listW, 2, Color{ 70, 70, 70, 255 });
+            break;
+        }
+        case SRowKind::Number: {
+            NumRects g = numberRects(d, ry);
+            drawShadowText(d.label, listX + innerPad, g.line1Y, (float)rowFS, rowSpacing, WHITE, BLACK, 1, 1);
+            double v = numGet(d);
+            char vb[32];
+            fmtSettingValue(vb, sizeof vb, d, v);
+            Vector2 vsz = MeasureTextEx(GetFontDefault(), vb, (float)rowFS, rowSpacing);
+            drawShadowText(vb, listX + listW - innerPad - (int)vsz.x, g.line1Y, (float)rowFS, rowSpacing, WHITE, BLACK, 1, 1);
+            if (g.modified) {
+                char hb[48];
+                fmtSettingDefault(hb, sizeof hb, d);
+                float dotR = std::max(3.0f, (float)hintFS * 0.18f);
+                int hy = g.line1Y + (rowFS - hintFS) / 2 + 1;
+                drawShadowText(hb, (int)(g.reset.x + dotR * 4.0f), hy, (float)hintFS, hintSp, lblDim, BLACK, 1, 1);
+                DrawCircle((int)(g.reset.x + dotR * 1.5f), g.line1Y + rowFS / 2, dotR, accent);
+            }
+            bool pressM = !modalUp && pressedOver(mp, g.minus);
+            bool pressP = !modalUp && pressedOver(mp, g.plus);
+            drawRoundedButton(g.minus, "-", pressM ? Color{ 80, 80, 80, 255 } : Color{ 64, 64, 64, 255 }, WHITE, 0.35f, 0.6f);
+            drawRoundedButton(g.plus,  "+", pressP ? Color{ 80, 80, 80, 255 } : Color{ 64, 64, 64, 255 }, WHITE, 0.35f, 0.6f);
+            DrawRectangle((int)g.track.x, (int)g.track.y, (int)g.track.width, (int)g.track.height, Color{ 90, 90, 90, 255 });
+            double frac = (d.range.max > d.range.min) ? (v - d.range.min) / (d.range.max - d.range.min) : 0.0;
+            int hx2 = (int)g.track.x + (int)std::lround(frac * g.track.width);
+            DrawRectangle((int)g.track.x, (int)g.track.y, hx2 - (int)g.track.x, (int)g.track.height, Color{ 150, 150, 150, 255 });
+            int cy2 = (int)(g.track.y + g.track.height * 0.5f);
+            int hr = std::max(7, (int)std::lround(ppu * 0.13));
+            DrawCircle(hx2, cy2, (float)hr, WHITE);
+            DrawCircle(hx2, cy2, (float)hr * 0.55f, Color{ 64, 64, 64, 255 });
+            break;
+        }
+        case SRowKind::Toggle: {
+            drawShadowText(d.label, listX + innerPad, tyC, (float)rowFS, rowSpacing, WHITE, BLACK, 1, 1);
+            Rectangle pr = rightCtlRect(d, ry);
+            bool on = *d.bv;
+            DrawRectangleRounded(pr, 1.0f, 8, on ? Color{ 150, 118, 40, 255 } : Color{ 60, 60, 60, 255 });
+            float kr = pr.height * 0.5f - 3.0f;
+            float kx = on ? (pr.x + pr.width - kr - 4.0f) : (pr.x + kr + 4.0f);
+            DrawCircle((int)kx, (int)(pr.y + pr.height * 0.5f), kr, WHITE);
+            if (*d.bv != d.defBool)
+                DrawCircle((int)pr.x - 12, (int)(pr.y + pr.height * 0.5f), std::max(3.0f, (float)hintFS * 0.18f), accent);
+            break;
+        }
+        case SRowKind::Choice: {
+            drawShadowText(d.label, listX + innerPad, tyC, (float)rowFS, rowSpacing, WHITE, BLACK, 1, 1);
+            Rectangle pr = rightCtlRect(d, ry);
+            char cb[16];
+            if (*d.iv == 0) std::snprintf(cb, sizeof cb, "Uncapped");
+            else            std::snprintf(cb, sizeof cb, "%d", *d.iv);
+            bool pressed = !modalUp && pressedOver(mp, pr);
+            drawRoundedButton(pr, cb, pressed ? Color{ 80, 80, 80, 255 } : Color{ 64, 64, 64, 255 }, WHITE, 0.5f, 0.5f);
+            if (*d.iv != (int)std::lround(d.defNum))
+                DrawCircle((int)pr.x - 12, (int)(pr.y + pr.height * 0.5f), std::max(3.0f, (float)hintFS * 0.18f), accent);
+            break;
+        }
+        case SRowKind::Button: {
+            drawShadowText(d.label, listX + innerPad, tyC, (float)rowFS, rowSpacing, WHITE, BLACK, 1, 1);
+            Rectangle pr = rightCtlRect(d, ry);
+            bool pressed = !modalUp && pressedOver(mp, pr);
+            drawRoundedButton(pr, d.btnLabel, pressed ? Color{ 80, 80, 80, 255 } : Color{ 64, 64, 64, 255 }, WHITE, 0.5f, 0.5f);
+            break;
+        }
+        case SRowKind::Readout: {
+            // Live FF preview: mirrors gameplay.cpp stepSimulation EXACTLY, including the fixed
+            // min/max clamps (which are deliberately not settings).
+            int s = (app.gameStarted && app.game) ? app.game->getScore() : 100;
+            double proposed = 1.0 + cfg.ffPerScore * (double)std::max(0, s - 1);
+            if (proposed < cfg.minFastForwardFactor) proposed = cfg.minFastForwardFactor;
+            if (proposed > cfg.maxFastForwardFactor) proposed = cfg.maxFastForwardFactor;
+            char rb[96];
+            if (app.gameStarted && app.game)
+                std::snprintf(rb, sizeof rb, "Fast-forward now (score %d): x%.1f", s, proposed);
+            else
+                std::snprintf(rb, sizeof rb, "Fast-forward at score %d: x%.1f", s, proposed);
+            drawShadowText(rb, listX + innerPad, (int)ry + (rh - hintFS) / 2, (float)hintFS, hintSp, lblDim, BLACK, 1, 1);
+            break;
+        }
+        }
+    }
+
+    // Clip by over-drawing the background outside the list (Android-safe; see drawHistory's
+    // scissor rationale), then the header chrome on top so the first row can't bleed up under it.
+    DrawRectangle(0, listTop + listH, sw, sh - (listTop + listH), BACKGROUND_COLOR_1);
+    DrawRectangle(0, 0, sw, listTop, BACKGROUND_COLOR_1);
+    if (assets.back.id != 0) {
+        Rectangle src{ 0, 0, (float)assets.back.width, (float)assets.back.height };
+        DrawTexturePro(assets.back, src, backRect, { 0, 0 }, 0.0f, WHITE);
+    } else {
+        drawShadowText("<", backX, backY, (float)bb, 1.0f, WHITE, BLACK, 1, 1);
+    }
+    {
+        const char* pageTitle = "Settings";
+        int   tfs = std::max(22, std::min((int)std::lround(ppu * 0.5), 64));
+        float tsp = std::max(1.0f, (float)tfs * 0.06f);
+        Vector2 tsz = MeasureTextEx(GetFontDefault(), pageTitle, (float)tfs, tsp);
+        drawShadowText(pageTitle, (sw - (int)tsz.x) / 2, backY + (bb - tfs) / 2, (float)tfs, tsp, WHITE, BLACK, 2, 2);
+    }
+    DrawRectangle(listX, listTop - 3, listW, 2, Color{ 70, 70, 70, 255 });
+
+    // Transient status toast (export-all / clear / reset feedback) — the History-toast idiom.
+    if (!app.settingsToastMsg.empty() && GetTime() < app.settingsToastUntil) {
+        const char* msg = app.settingsToastMsg.c_str();
+        int   tfs = std::max(14, std::min((int)std::lround(ppu * 0.28), 34));
+        float tsp = std::max(1.0f, (float)tfs * 0.06f);
+        Vector2 tsz = MeasureTextEx(GetFontDefault(), msg, (float)tfs, tsp);
+        int padX = std::max(10, (int)std::lround(ppu * 0.20));
+        int padY = std::max(6,  (int)std::lround(ppu * 0.12));
+        int boxW = (int)tsz.x + 2 * padX;
+        int boxH = (int)tsz.y + 2 * padY;
+        int boxX = std::max(pad, (sw - boxW) / 2);
+        int boxY = listTop + listH - boxH - std::max(8, (int)std::lround(ppu * 0.25));
+        DrawRectangleRounded(Rectangle{ (float)boxX, (float)boxY, (float)boxW, (float)boxH },
+                             0.4f, 8, Color{ 20, 20, 20, 220 });
+        drawShadowText(msg, boxX + padX, boxY + padY, (float)tfs, tsp, WHITE, BLACK, 1, 1);
+    }
+
+    // --- Confirm modals (only one can be up; each raised by its own Data-row button) ---
+    if (app.confirmExportAll) {
+        ModalResult res = drawConfirmModal(lo, { "Export all games?", "Writes exports/not_enough_balls_game_<id>.json" },
+                                           "Cancel", "Export", app.pressedConfirmButton, app.confirmExportAllConsumeClick);
+        if (res == ModalResult::Confirm) {
+            std::string msg;
+            exportAllGameRecords(cfg.historyPath.c_str(), msg);
+            app.settingsToastMsg = msg;
+            app.settingsToastUntil = GetTime() + 3.0;
+            app.confirmExportAll = false;
+        } else if (res == ModalResult::Cancel) {
+            app.confirmExportAll = false;
+        }
+    }
+    if (app.confirmClearHistory) {
+        ModalResult res = drawConfirmModal(lo, { "Clear all history?", "Deletes every game and favorite.",
+                                                "Game numbering restarts at #1." },
+                                           "Cancel", "Clear", app.pressedConfirmButton, app.confirmClearConsumeClick);
+        if (res == ModalResult::Confirm) {
+            clearHistoryStore(cfg.historyPath.c_str(), cfg.favoritesPath.c_str(), cfg.gameCounterPath.c_str());
+            app.historyEntries.clear();   // refresh the session caches; the live run is untouched
+            app.historyBest = 0;
+            app.historyNeedsReload = true;
+            app.settingsToastMsg = "History cleared";
+            app.settingsToastUntil = GetTime() + 3.0;
+            app.confirmClearHistory = false;
+        } else if (res == ModalResult::Cancel) {
+            app.confirmClearHistory = false;
+        }
+    }
+    if (app.confirmResetSettings) {
+        ModalResult res = drawConfirmModal(lo, { "Reset all settings?", "Restores every default." },
+                                           "Cancel", "Reset", app.pressedConfirmButton, app.confirmResetConsumeClick);
+        if (res == ModalResult::Confirm) {
+            resetSettingsToDefaults(cfg);
+            saveSettings(cfg);
+            SetTargetFPS(cfg.targetFps);
+            if (app.game) applyGameTuning(*app.game, cfg);
+            sound::applyVolume(cfg);
+            app.settingsToastMsg = "Settings reset";
+            app.settingsToastUntil = GetTime() + 3.0;
+            app.confirmResetSettings = false;
+        } else if (res == ModalResult::Cancel) {
+            app.confirmResetSettings = false;
+        }
+    }
+}
+
+void drawOverlays(App& app, const Config& cfg, const Layout& lo) {
+    // FPS overlay: every screen, dim, top-RIGHT corner (the top-left is taken by the header back
+    // buttons / in-game hamburger).
+    if (cfg.fpsOverlay) {
+        const char* t = TextFormat("%d FPS", GetFPS());
+        const float fs = 22.0f;
+        Vector2 z = MeasureTextEx(GetFontDefault(), t, fs, 1.0f);
+        drawShadowText(t, GetScreenWidth() - (int)z.x - 8, 6, fs, 1.0f, Color{ 170, 170, 170, 220 }, BLACK, 1, 1);
+    }
+    // Engine stats overlay: in-game only, tucked between the score row and the top of the board —
+    // the same top-bar anchor as the Debug page's data panel, so it overlays the top margin band
+    // without pushing the board down. Draw-only — it can never eat aim input.
+    if (cfg.statsOverlay && app.screen == Screen::InGame && app.game) {
+        const Game& g = *app.game;
+        char l0[64], l1[80], l2[32];
+        std::snprintf(l0, sizeof l0, "FPS %d   FF x%.1f%s", GetFPS(), app.lastFfFactor,
+                      app.sprintActive ? "   SPRINT" : "");
+        std::snprintf(l1, sizeof l1, "balls %d (+%d pending, %d returning)",
+                      (int)g.getActiveBalls().size(), g.getPendingSpawnCount(), (int)g.getReturningBalls().size());
+        std::snprintf(l2, sizeof l2, "paths %d", (int)g.getPaths().size());
+        const char* lines[3] = { l0, l1, l2 };
+        int   fs = std::max(12, std::min((int)std::lround(lo.pxPerUnit * 0.2), 22));
+        float sp = std::max(1.0f, (float)fs * 0.06f);
+        float wmax = 0.0f;
+        for (const char* s : lines) {
+            Vector2 z = MeasureTextEx(GetFontDefault(), s, (float)fs, sp);
+            if (z.x > wmax) wmax = z.x;
+        }
+        int lineH = fs + 4;
+        int pad = std::max(12, (int)std::lround(lo.pxPerUnit * 0.25));
+        int bb  = std::max(28, (int)std::lround(lo.pxPerUnit * 0.6));
+        int backY = std::max(pad, (lo.gridY - bb) / 2);       // the Debug data panel's anchor math
+        int x = pad;
+        int y = backY + bb + std::max(4, (int)std::lround(lo.pxPerUnit * 0.08));
+        DrawRectangle(x - 4, y - 4, (int)wmax + 12, 3 * lineH + 6, Color{ 18, 18, 18, 160 });
+        for (const char* s : lines) {
+            drawShadowText(s, x, y, (float)fs, sp, Color{ 215, 215, 215, 255 }, BLACK, 1, 1);
+            y += lineH;
+        }
+    }
 }
 
 } // namespace ui

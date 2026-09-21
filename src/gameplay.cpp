@@ -1,6 +1,7 @@
 #include "gameplay.h"
 #include "game.h"
 #include "game_log.h"
+#include "export_log.h" // auto-export of the finalized record at game over (Settings, desktop-only)
 #include <cmath>
 #include <algorithm>
 
@@ -54,7 +55,7 @@ void stepSimulation(App& app, const Config& cfg, const FrameInput& in) {
     Game* game = app.game.get();
     if (!game) return;
 
-    if (app.sprintActive && game->isVolleyInProgress()) {
+    if (app.sprintActive && cfg.sprintEnabled && game->isVolleyInProgress()) {
         const double dtFast = cfg.sprintDtStep;   // ~400 Hz base step
         const int maxIterations = cfg.sprintMaxIters; // safety cap
         int it = 0;
@@ -63,8 +64,12 @@ void stepSimulation(App& app, const Config& cfg, const FrameInput& in) {
             ++it;
         }
     } else {
+        // Settings: Skip FF jumps straight to sprint (see drawSpeedButtons) — the FF factor and its
+        // unlock timer are bypassed entirely, even if a stale fastForwardActive survived toggling
+        // the setting mid-run.
+        const bool skipFF = cfg.sprintEnabled && cfg.skipFastForward;
         double ffFactor = 1.0;
-        if (app.fastForwardActive) {
+        if (app.fastForwardActive && !skipFF) {
             int s = game->getScore();
             // Linear-in-score scaling with sensible clamps
             double proposed = 1.0 + cfg.ffPerScore * static_cast<double>(std::max(0, s - 1));
@@ -73,6 +78,7 @@ void stepSimulation(App& app, const Config& cfg, const FrameInput& in) {
             ffFactor = proposed;
         }
         double scale = cfg.speedMultiplier * ffFactor;
+        app.lastFfFactor = ffFactor; // surfaced by the Settings engine-stats overlay
         game->update(in.dt * scale);
         // If the update triggered the row shift, stop fast-forward now so it ends before the animation frames
         if (app.fastForwardActive && game->isRowShiftAnimating()) {
@@ -80,9 +86,10 @@ void stepSimulation(App& app, const Config& cfg, const FrameInput& in) {
             app.fastForwardTimer = 0.0;
             app.sprintAvailable = false;
         }
-        if (app.fastForwardActive) {
+        if (app.fastForwardActive && !skipFF) {
             app.fastForwardTimer += in.dt;
-            if (app.fastForwardTimer >= cfg.sprintUnlockSeconds) {
+            // Settings: with sprint disabled the unlock never arms, so the sprint icon never appears.
+            if (cfg.sprintEnabled && app.fastForwardTimer >= cfg.sprintUnlockSeconds) {
                 app.sprintAvailable = true;
             }
         }
@@ -104,7 +111,19 @@ void checkGameOver(App& app, const Config& cfg) {
         app.gameStarted = false;
         app.screen = Screen::GameOver;
         // Add finished timestamp + final score to the log, then append it to the history store.
-        finalizeAndAppendHistory(cfg.gameLogPath.c_str(), cfg.historyPath.c_str(), cfg.gameCounterPath.c_str(), game->getScore());
+        FinalizeResult fin = finalizeAndAppendHistory(cfg.gameLogPath.c_str(), cfg.historyPath.c_str(), cfg.gameCounterPath.c_str(), game->getScore());
+        app.gameOverExportMsg.clear();
+#if !defined(PLATFORM_ANDROID)
+        // Settings: auto-export the freshly-appended record (desktop-only, like the Settings row
+        // that enables it); the result line is shown on the Game Over screen.
+        if (fin.appended && cfg.autoExportFinishedGames) {
+            std::string msg;
+            exportGameRecord(cfg.historyPath.c_str(), fin.lineIndex, fin.id, msg);
+            app.gameOverExportMsg = msg;
+        }
+#else
+        (void)fin;
+#endif
     }
 }
 
