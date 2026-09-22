@@ -13,7 +13,7 @@ inline int sign(double x) { return (x > 0) - (x < 0); }
 
 // Symbol legend (kept terse to match the math derivation and the Python
 // prototype in docs/reference/collision_prototype.py):
-//   P = ball position       U = ball direction (unit)   C = block centre
+//   P = ball position       U = ball direction (unit)   C = block center
 //   w = block side length    r = ball radius
 // Returns false when the block is behind the ball or off its line. The body
 // splits into three regimes -- vertical (U.x==0), horizontal (U.y==0) and the
@@ -229,10 +229,10 @@ bool ballBlockCollision(
                 t = 0.0;                                   // approaching: bounce right here
             }
             Vec2D<double> contact(P.x + U.x*t, P.y + U.y*t);
-            // Outward normal at contact (corner -> ball centre); reflect U about it.
+            // Outward normal at contact (corner -> ball center); reflect U about it.
             Vec2D<double> n(contact.x - bx, contact.y - by);
             double nlen = std::hypot(n.x, n.y);
-            if (nlen <= 0.0) return false;                 // degenerate: centre on the corner
+            if (nlen <= 0.0) return false;                 // degenerate: center on the corner
             n.x /= nlen; n.y /= nlen;
             double uDotN = U.x*n.x + U.y*n.y;
             if (uDotN >= 0.0) return false;                // exact tangent graze: no bounce

@@ -32,7 +32,7 @@ struct Collision {
 };
 
 // Analytic circle-vs-square collision: does a ball of radius r at P moving in
-// direction U hit the axis-aligned block centred at C with side w? Outputs the
+// direction U hit the axis-aligned block centered at C with side w? Outputs the
 // distance (hitTime), impact point (hitPos) and reflected direction (hitDir).
 // See physics.cpp for the per-edge / per-corner derivation.
 bool ballBlockCollision(

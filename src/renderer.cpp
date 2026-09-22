@@ -1,55 +1,16 @@
 #include "renderer.h"
 #include <raylib.h>
+#include "theme_rl.h"   // rl(): Rgb8 -> Color; blockColor comes from theme.h
 #include <string>
 #include "coordinate_transform.h"
 #include <algorithm>
 #include <cmath>
 
 namespace {
-    // Gradient colors from low to high value
-    constexpr Color GRADIENT[9] = {
-        Color{240, 192,  80, 255},
-        Color{160, 208,  64, 255},
-        Color{224,  96,  96, 255},
-        Color{240,  64, 102, 255},
-        Color{240,  64, 144, 255},
-        Color{208,  64, 160, 255},
-        Color{ 96, 108, 192, 255},
-        Color{ 96, 160, 192, 255},
-        Color{  0, 160, 160, 255}
-    };
-
+    // (Block colors live in theme.cpp now: blockColor() = rampColorAt(theme.blocks, rampT(...)),
+    //  byte-identical to the GRADIENT/colorForBlock code that used to sit here — see tests/theme_audit.)
     // Aim-indicator dot radius in view units (see docs/reference/parameters.txt).
     constexpr double INDICATOR_DOT_RADIUS_UNITS = 0.11;
-
-    inline Color lerpColor(const Color &a, const Color &b, float t) {
-        Color out{};
-        out.r = static_cast<unsigned char>(a.r + (b.r - a.r) * t);
-        out.g = static_cast<unsigned char>(a.g + (b.g - a.g) * t);
-        out.b = static_cast<unsigned char>(a.b + (b.b - a.b) * t);
-        out.a = 255;
-        return out;
-    }
-
-    inline Color gradientAt(double t) {
-        // t is guaranteed by design to be in [0,1]; handle boundaries precisely
-        if (t <= 0.0) return GRADIENT[0];
-        if (t >= 1.0) return GRADIENT[8];
-        const int N = 9;
-        double scaled = t * (N - 1);
-        int idx = static_cast<int>(std::floor(scaled));
-        float ft = static_cast<float>(scaled - idx);
-        return lerpColor(GRADIENT[idx], GRADIENT[idx + 1], ft);
-    }
-    
-    inline Color colorForBlock(unsigned int v, int score, double scaleBase = 50.0) {
-        // interpolation value: v / (scaleBase*e^(-score/scaleBase) + score)
-        double denom = scaleBase * std::exp(-static_cast<double>(score) / scaleBase) + static_cast<double>(score);
-        double t = (denom > 0.0) ? (static_cast<double>(v) / denom) : 0.0;
-        // Clamp to [0,1] to avoid overshoot when v can exceed the nominal scale (e.g., 2×score blocks)
-        t = std::clamp(t, 0.0, 1.0);
-        return gradientAt(t);
-    }
 
     // Compute a font size for numeric text to fit inside a square cell of size cellPx with padding.
     // Behavior:
@@ -90,7 +51,7 @@ namespace {
     }
 }
 
-Renderer::Renderer(Game &g) : game(g) {}
+Renderer::Renderer(Game &g, const Theme& t, const Palette& p) : game(g), theme(&t), pal(&p) {}
 
 void Renderer::setTransforms(std::function<Vec2D<int>(const Vec2D<double>&)> vtow,
                             std::function<Vec2D<double>(const Vec2D<int>&)> wtov,
@@ -156,8 +117,17 @@ void Renderer::drawScore() {
     int y = static_cast<int>(std::round((gridTopY) * 0.5 - size.y * 0.5));
 
     // Shadow + text for legibility
-    DrawText(scoreText.c_str(), x + 2, y + 2, fontSize, BLACK);
-    DrawText(scoreText.c_str(), x, y, fontSize, WHITE);
+    DrawText(scoreText.c_str(), x + 2, y + 2, fontSize, rl(pal->shadow));
+    DrawText(scoreText.c_str(), x, y, fontSize, rl(pal->text));
+}
+
+void Renderer::drawBlockNumber(const char* text, int cx, int cy, int fontSize, unsigned char fadeA) {
+    Vector2 textSize = MeasureTextEx(GetFontDefault(), text, static_cast<float>(fontSize), 1.0f);
+    int textX = cx - static_cast<int>(std::round(textSize.x * 0.5f));
+    int textY = cy - static_cast<int>(std::round(textSize.y * 0.5f));
+    Color ink = rl(pal->blockText);
+    ink.a = fadeA;
+    DrawText(text, textX, textY, fontSize, ink);
 }
 
 void Renderer::drawBlocks() {
@@ -176,7 +146,8 @@ void Renderer::drawBlocks() {
                 unsigned int value = game.getBlock(gx, gy);
                 if (value == 0) continue;
                 Vec2D<int> cellWindowPos = viewToWin({ gx + 0.5, gy + 0.5 });
-                Color c = colorForBlock(value, game.getScore());
+                const Rgb8 fill = blockColor(*theme, value, game.getScore());
+                Color c = rl(fill);
                 DrawRectangle(
                     cellWindowPos.x - cellWindowWidth / 2,
                     cellWindowPos.y - cellWindowWidth / 2,
@@ -185,11 +156,7 @@ void Renderer::drawBlocks() {
                     c
                 );
                 const char* text = TextFormat("%u", value);
-                int fontSize = fitFontSizeInCell(text, cellWindowWidth);
-                Vector2 textSize = MeasureTextEx(GetFontDefault(), text, static_cast<float>(fontSize), 1.0f);
-                int textX = cellWindowPos.x - static_cast<int>(std::round(textSize.x * 0.5f));
-                int textY = cellWindowPos.y - static_cast<int>(std::round(textSize.y * 0.5f));
-                DrawText(text, textX, textY, fontSize, BLACK);
+                drawBlockNumber(text, cellWindowPos.x, cellWindowPos.y, fitFontSizeInCell(text, cellWindowWidth), 255);
             }
         }
         return;
@@ -198,8 +165,9 @@ void Renderer::drawBlocks() {
     // Animated draw: interpolate previous state sliding down and next state sliding into place
     const auto& prev = game.getBlocksPrevAnim();
     const auto& next = game.getBlocksNextAnim();
-    Color textPrev = BLACK; textPrev.a = static_cast<unsigned char>(std::round(255.0 * (1.0 - alpha)));
-    Color textNext = BLACK; textNext.a = static_cast<unsigned char>(std::round(255.0 * alpha));
+    // Both the block rect and its number share one fade alpha per state (outgoing / incoming).
+    const unsigned char aPrev = static_cast<unsigned char>(std::round(255.0 * (1.0 - alpha)));
+    const unsigned char aNext = static_cast<unsigned char>(std::round(255.0 * alpha));
 
     // Previous state sliding down by alpha rows
     for (int gx = 0; gx < cols; ++gx) {
@@ -210,8 +178,9 @@ void Renderer::drawBlocks() {
             // Skip if fully below grid
             if (center.y < -0.5) continue;
             Vec2D<int> cellWindowPos = viewToWin(center);
-            Color c = colorForBlock(value, game.getScore());
-            c.a = textPrev.a; // match fading
+            const Rgb8 fill = blockColor(*theme, value, game.getScore());
+            Color c = rl(fill);
+            c.a = aPrev; // match fading
             DrawRectangle(
                 cellWindowPos.x - cellWindowWidth / 2,
                 cellWindowPos.y - cellWindowWidth / 2,
@@ -220,11 +189,7 @@ void Renderer::drawBlocks() {
                 c
             );
             const char* text = TextFormat("%u", value);
-            int fontSize = fitFontSizeInCell(text, cellWindowWidth);
-            Vector2 textSize = MeasureTextEx(GetFontDefault(), text, static_cast<float>(fontSize), 1.0f);
-            int textX = cellWindowPos.x - static_cast<int>(std::round(textSize.x * 0.5f));
-            int textY = cellWindowPos.y - static_cast<int>(std::round(textSize.y * 0.5f));
-            DrawText(text, textX, textY, fontSize, textPrev);
+            drawBlockNumber(text, cellWindowPos.x, cellWindowPos.y, fitFontSizeInCell(text, cellWindowWidth), aPrev);
         }
     }
 
@@ -237,8 +202,9 @@ void Renderer::drawBlocks() {
             // Optionally skip if far above view
             if (center.y > static_cast<double>(rows) + 0.5) continue;
             Vec2D<int> cellWindowPos = viewToWin(center);
-            Color c = colorForBlock(value, game.getScore());
-            c.a = textNext.a; // match fading
+            const Rgb8 fill = blockColor(*theme, value, game.getScore());
+            Color c = rl(fill);
+            c.a = aNext; // match fading
             DrawRectangle(
                 cellWindowPos.x - cellWindowWidth / 2,
                 cellWindowPos.y - cellWindowWidth / 2,
@@ -247,11 +213,7 @@ void Renderer::drawBlocks() {
                 c
             );
             const char* text = TextFormat("%u", value);
-            int fontSize = fitFontSizeInCell(text, cellWindowWidth);
-            Vector2 textSize = MeasureTextEx(GetFontDefault(), text, static_cast<float>(fontSize), 1.0f);
-            int textX = cellWindowPos.x - static_cast<int>(std::round(textSize.x * 0.5f));
-            int textY = cellWindowPos.y - static_cast<int>(std::round(textSize.y * 0.5f));
-            DrawText(text, textX, textY, fontSize, textNext);
+            drawBlockNumber(text, cellWindowPos.x, cellWindowPos.y, fitFontSizeInCell(text, cellWindowWidth), aNext);
         }
     }
 }
@@ -267,13 +229,13 @@ void Renderer::drawAimIndicator() {
     if (game.isVolleyInProgress() && game.hasPendingSpawns()) {
         Vec2D<double> origin = game.getVolleyOriginStartPos();
         Vec2D<int> originWin = viewToWin(origin);
-        DrawCircle(originWin.x, originWin.y, static_cast<float>(game.getBallRadius()*pxPerUnit), ballColor);
+        DrawCircle(originWin.x, originWin.y, static_cast<float>(game.getBallRadius()*pxPerUnit), rl(pal->ball));
     }
 
     // Draw the current startPos if either no volley is in progress, or the volley has already moved the start
     if (!game.isVolleyInProgress() || game.hasMovedStartThisVolley()) {
         Vec2D<int> curWin = viewToWin(startPos);
-        DrawCircle(curWin.x, curWin.y, static_cast<float>(game.getBallRadius()*pxPerUnit), ballColor);
+        DrawCircle(curWin.x, curWin.y, static_cast<float>(game.getBallRadius()*pxPerUnit), rl(pal->ball));
     }
 
     if (isAiming) {
@@ -304,7 +266,7 @@ void Renderer::drawAimIndicator() {
                 double distFromCenter = r + frac * visualLen;
                 Vec2D<double> dotPos = startPos + dir * distFromCenter;
                 Vec2D<int> dotWin = viewToWin(dotPos);
-                DrawCircle(dotWin.x, dotWin.y, dotPx, aimIndicatorColor);
+                DrawCircle(dotWin.x, dotWin.y, dotPx, rl(pal->aimDots));
             }
         }
     }
@@ -315,19 +277,19 @@ void Renderer::drawBalls() {
     for (const Ball &b : game.getActiveBalls()) {
         Vec2D<double> pos = b.position();
         Vec2D<int> pwin = viewToWin(pos);
-        DrawCircle(pwin.x, pwin.y, static_cast<float>(game.getBallRadius() * pxPerUnit), WHITE);
+        DrawCircle(pwin.x, pwin.y, static_cast<float>(game.getBallRadius() * pxPerUnit), rl(pal->ball));
     }
 
     // Docked first-ground-hit ball (stays visible at docked position during volley)
     if (game.hasDockedBall()) {
         Vec2D<int> pwin = viewToWin(game.getDockedBallPos());
-        DrawCircle(pwin.x, pwin.y, static_cast<float>(game.getBallRadius() * pxPerUnit), WHITE);
+        DrawCircle(pwin.x, pwin.y, static_cast<float>(game.getBallRadius() * pxPerUnit), rl(pal->ball));
     }
 
     // Returning animations for later balls
     for (const auto &rb : game.getReturningBalls()) {
         Vec2D<int> pwin = viewToWin(rb.pos);
-        DrawCircle(pwin.x, pwin.y, static_cast<float>(game.getBallRadius() * pxPerUnit), WHITE);
+        DrawCircle(pwin.x, pwin.y, static_cast<float>(game.getBallRadius() * pxPerUnit), rl(pal->ball));
     }
 
     // Block-break particles
@@ -336,7 +298,8 @@ void Renderer::drawBalls() {
             Vec2D<int> w = viewToWin(p.pos);
             int half = static_cast<int>(std::round(p.size * pxPerUnit));
             unsigned char a = static_cast<unsigned char>(std::max(0.0, std::min(1.0, p.life / p.lifeMax)) * 255.0);
-            Color c = Color{ 240, 192, 80, a };
+            Color c = rl(pal->particle);
+            c.a = a;
             DrawRectangle(w.x - half, w.y - half, 2 * half, 2 * half, c);
         }
     }
@@ -370,8 +333,8 @@ void Renderer::drawBalls() {
             int textX = anchorWin.x - static_cast<int>(std::round(size.x * 0.5f));
             int textY = anchorWin.y - static_cast<int>(std::round(game.getBallRadius() * pxPerUnit)) - static_cast<int>(std::round(size.y)) - 4;
             // Shadow for legibility
-            DrawText(text, textX + 1, textY + 1, fontSize, BLACK);
-            DrawText(text, textX, textY, fontSize, WHITE);
+            DrawText(text, textX + 1, textY + 1, fontSize, rl(pal->shadow));
+            DrawText(text, textX, textY, fontSize, rl(pal->text));
         }
     }
 }

@@ -8,6 +8,7 @@ extern "C" __declspec(dllimport) int __stdcall FreeConsole(void);
 #include "settings.h"   // loadSettings over the Config defaults at startup
 #include "sound.h"
 #include "ui.h"
+#include "theme_rl.h"   // rl(): palette roles -> raylib Color for the per-frame clear
 #include <string>
 #include <filesystem>
 #include <system_error>
@@ -38,6 +39,10 @@ int main()
     SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT);
 #endif
     InitWindow(cfg.windowDim.x, cfg.windowDim.y, "Not Enough Balls");   // size is ignored on Android (fullscreen)
+    // raylib's default exit key is ESC, which used to quit the desktop build outright — even from a
+    // confirm modal (whose ESC-cancel branch therefore never mattered). ESC now only cancels modals /
+    // text fields; quit via the window close button.
+    SetExitKey(KEY_NULL);
 #if !defined(PLATFORM_ANDROID)
     {
         Image icon = LoadImage("assets/icon.png");           // desktop window icon; Android uses the manifest/mipmap
@@ -51,20 +56,10 @@ int main()
     InitAudioDevice();
     sound::init();
 
-    // Assets (textures require the GL context, so load after InitWindow and unload before close)
+    // Assets (textures require the GL context, so load after InitWindow and unload before close).
+    // Every icon PNG is pure white on alpha (assets/ were converted), so a tint is the displayed color.
     Assets assets;
-    assets.sprint    = LoadTexture("assets/sprint.png");
-    assets.fast      = LoadTexture("assets/fast_forward.png");
-    assets.hamburger = LoadTexture("assets/hamburger.png");
-    assets.back      = LoadTexture("assets/back.png");
-    assets.title     = LoadTexture("assets/title.png");
-    assets.favorite  = LoadTexture("assets/favorite.png");
-    assets.del       = LoadTexture("assets/delete.png");
-    assets.exportIcon= LoadTexture("assets/export.png");
-    assets.play      = LoadTexture("assets/play.png");
-    assets.pause     = LoadTexture("assets/pause.png");
-    assets.forward   = LoadTexture("assets/forward.png"); // Debug next-round (triangle fallback if missing)
-    assets.reverse   = LoadTexture("assets/reverse.png"); // Debug prev-round (triangle fallback if missing)
+    ui::loadAssets(assets);
 
     // Resolve the writable data directory and ensure it exists BEFORE any save I/O. On desktop this is
     // the repo-relative "data/" (behavior unchanged). On Android, the save files are written with plain
@@ -87,6 +82,15 @@ int main()
     // data-dir seam above (so the path is re-rooted on Android) and before the restore below (so
     // effects tuning is already loaded when the restored Game is built).
     loadSettings(cfg);
+    // Starter themes: install the ones this device has never been offered (see theme.h). Needs the
+    // asset manager, so it must follow InitWindow; the lambda is the only raylib in this path.
+    seedStarterThemes(cfg.themesDir, cfg.starterSeedPath, cfg.themeOrderPath, [](const char* assetPath) {
+        char* txt = LoadFileText(assetPath);          // Android: reads the APK via the asset manager
+        std::string out = (txt != nullptr) ? txt : "";
+        if (txt != nullptr) UnloadFileText(txt);
+        return out;
+    });
+    loadActiveTheme(app, cfg); // cfg.themeId -> app.theme/pal, BEFORE any Renderer exists (restore below)
     SetTargetFPS(cfg.targetFps); // 0 = uncapped
     sound::applyVolume(cfg);     // saved mute/volume applies from the first frame
 
@@ -137,11 +141,11 @@ int main()
 
         BeginDrawing();
         if (app.screen == Screen::InGame || app.screen == Screen::Replay || app.screen == Screen::Debug) {
-            // In game / replay / debug: differentiate margins (BACKGROUND_COLOR_2) from grid (BACKGROUND_COLOR_1)
-            ClearBackground(BACKGROUND_COLOR_2);
-            DrawRectangle(lo.gridX, lo.gridY, lo.gridW, lo.gridH, BACKGROUND_COLOR_1);
+            // In game / replay / debug: differentiate margins (pal.bgMargin) from the board (pal.bg)
+            ClearBackground(rl(app.pal.bgMargin));
+            DrawRectangle(lo.gridX, lo.gridY, lo.gridW, lo.gridH, rl(app.pal.bg));
         } else {
-            ClearBackground(BACKGROUND_COLOR_1);
+            ClearBackground(rl(app.pal.bg));
         }
 
         // Board (Renderer owns all in-grid drawing)
@@ -177,28 +181,18 @@ int main()
         gameplay::resetSpeedFlagsAtVolleyEnd(app);
         ui::drawInGameBackButton(app, cfg, assets, lo);
         ui::drawMainMenu(app, cfg, assets, lo);
-        ui::drawPlaceholder(app, assets, lo);
+        ui::drawCustomization(app, cfg, assets, lo); // themes hub (mutates cfg.themeId)
         ui::drawSettings(app, cfg, assets, lo);   // mutates cfg (the settings ARE the Config fields)
         ui::drawHistory(app, cfg, assets, lo);
         ui::drawReplay(app, cfg, assets, lo);
         ui::drawDebug(app, cfg, assets, lo);
+        ui::drawThemeEditor(app, cfg, assets, lo);   // clears with the IN-EDIT palette itself
         ui::drawOverlays(app, cfg, lo);           // FPS / engine-stats overlays; drawn last, on top
 
         EndDrawing();
     }
 
-    if (assets.sprint.id != 0)    UnloadTexture(assets.sprint);
-    if (assets.fast.id != 0)      UnloadTexture(assets.fast);
-    if (assets.hamburger.id != 0) UnloadTexture(assets.hamburger);
-    if (assets.back.id != 0)      UnloadTexture(assets.back);
-    if (assets.title.id != 0)     UnloadTexture(assets.title);
-    if (assets.favorite.id != 0)  UnloadTexture(assets.favorite);
-    if (assets.del.id != 0)       UnloadTexture(assets.del);
-    if (assets.exportIcon.id != 0) UnloadTexture(assets.exportIcon);
-    if (assets.play.id != 0)      UnloadTexture(assets.play);
-    if (assets.pause.id != 0)     UnloadTexture(assets.pause);
-    if (assets.forward.id != 0)   UnloadTexture(assets.forward);
-    if (assets.reverse.id != 0)   UnloadTexture(assets.reverse);
+    ui::unloadAssets(assets);
     sound::shutdown();
     CloseAudioDevice();
     CloseWindow();

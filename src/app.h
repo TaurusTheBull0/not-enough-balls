@@ -13,6 +13,7 @@
 #include "Vec2D.h"   // may define a `PI` macro; neutralized just below
 #include "game_log.h" // HistoryEntry + persistence API (raylib-free, like this header)
 #include "physics.h"  // Path (the Debug page stores a computed trajectory by value); raylib-free
+#include "theme.h"    // Theme / Palette / ThemeEntry: the active color theme lives in App; raylib-free
 
 // raylib also defines a `PI` macro; drop any macro PI so our value below is a real constant.
 #ifdef PI
@@ -23,7 +24,7 @@ inline constexpr double PI = 3.14159265358979323846;
 class Game;
 class Renderer;
 
-enum class Screen { MainMenu, InGame, Customization, Settings, GameOver, History, Replay, Debug };
+enum class Screen { MainMenu, InGame, Customization, Settings, GameOver, History, Replay, Debug, ThemeEditor };
 
 // Immutable-per-run configuration (was the block of constants at the top of main()).
 struct Config {
@@ -32,7 +33,7 @@ struct Config {
     Vec2D<int>    gridDim{7, 9};
     double        blockWidth = 0.9;        // view units
     double        ballRadius = 0.15;       // view units
-    Vec2D<double> ballStart{3.5, 0.15};    // launch origin (centre-bottom)
+    Vec2D<double> ballStart{3.5, 0.15};    // launch origin (center-bottom)
     double        sprintDtStep = 0.0025;   // ~400 Hz base step while sprinting. FIXED, not a
                                            // setting: it is the sim-time quantum of the sprint
                                            // loop and bounds its event-ordering fidelity (finer
@@ -65,14 +66,21 @@ struct Config {
     bool   statsOverlay = false;            // in-game engine stats HUD (balls / paths / FF factor)
     bool   soundEnabled = true;             // master sound toggle (mixer muted while off)
     int    soundVolume = 80;                // master volume percent 0..100 (sound::applyVolume)
+    std::string themeId = "default";        // active color theme: "default" (built-in) or the slug of a
+                                            // themesDir/<id>.json file (see src/theme.h); persisted as "theme"
+    bool   themesGridView = true;           // Customization hub: card grid (default) or the compact list
 
     std::string   gameLogPath = "data/game.json";
     std::string   historyPath = "data/history.jsonl";      // append-only NDJSON store of finished games
     std::string   gameCounterPath = "data/game_counter.txt"; // persistent monotonic game-id counter
     std::string   favoritesPath = "data/favorites.txt";    // game ids pinned to the top of History
     std::string   settingsPath = "data/settings.json";     // player settings (see src/settings.h)
+    std::string   themesDir = "data/themes";               // user color themes, one <id>.json each (see src/theme.h)
+    std::string   importDropPath = "data/import_theme.json"; // Android theme import hand-off file (see export_log.h)
+    std::string   themeOrderPath = "data/theme_order.txt";  // the player's hub ordering, one id per line (theme.h)
+    std::string   starterSeedPath = "data/themes_seeded.txt"; // starter-theme ids already offered (theme.h)
 
-    // Re-root the five save paths above under `dir` (call once at startup, before any file I/O).
+    // Re-root the save paths above (+ themesDir) under `dir` (call once at startup, before any file I/O).
     // Desktop passes "data" (paths unchanged); Android passes the app-private internal-storage dir
     // (the only writable location). See main()'s PLATFORM_ANDROID branch and Config::setDataDir.
     void setDataDir(const std::string& dir);
@@ -95,6 +103,20 @@ struct Layout {
 };
 Layout computeLayout(const Config& cfg, Vec2D<int> winDim);
 
+// A touch-scrolled surface: the offset plus the physics that makes it feel like a modern app --
+// flick inertia, rubber-banding past the ends, and a spring that settles back inside. One per
+// scrolling page (History, Settings, Customization, Theme Editor); the page owns the geometry and
+// drives it through the ui:: helpers in ui_internal.h. raylib-free: only plain numbers live here.
+struct Scroll {
+    float  offset = 0.0f;      // px scrolled from the top; sits OUTSIDE [0,max] while rubber-banding
+    float  velocity = 0.0f;    // px/sec, carried after the finger lifts
+    bool   dragging = false;
+    float  grabOffset = 0.0f;  // offset when the finger went down...
+    float  grabMouseY = 0.0f;  // ...and where, which is also the tap-vs-drag reference
+    float  lastOffset = 0.0f;  // velocity sampling
+    double lastTime = 0.0;     // raylib GetTime() seconds; written in ui.cpp
+};
+
 // Input sampled ONCE per frame in main(), then passed to gameplay/ui so those units never call
 // raylib directly. raylib input is frame-stable, so this is equivalent to inline polling.
 struct FrameInput {
@@ -111,6 +133,17 @@ struct FrameInput {
 
 // All mutable session/UI state (was the scattered locals in main()).
 struct App {
+    // Active color theme + its resolved palette. Declared FIRST: every Renderer below holds pointers to
+    // these (Renderer(Game&, const Theme&, const Palette&)), so they must outlive the renderers.
+    // Assigning a new theme/palette IN PLACE re-themes every live renderer without a rebuild; the UI
+    // reads `pal` every frame. (theme.h, raylib-free.) Both start as the built-in Default.
+    Theme   theme;
+    Palette pal = resolvePalette(Theme{});
+    // The Theme Editor's in-progress copy (+ the saved baseline for dirty detection) and its palette:
+    // the preview renderer and the editor page itself draw from these, never from `theme`/`pal`.
+    Theme   editTheme, editBaseline;
+    Palette editPal = resolvePalette(Theme{});
+
     std::unique_ptr<Game>     game;
     std::unique_ptr<Renderer> renderer;
 
@@ -156,10 +189,7 @@ struct App {
     bool  historyNeedsReload     = true;           // reload + resort + reset-scroll on next draw
     int   historySortColumn      = 0;              // 0 = Ended At, 1 = Score   (REMEMBERED)
     bool  historySortDescending  = true;           // newest/highest first      (REMEMBERED)
-    float historyScroll          = 0.0f;           // px scrolled from top (reset on entry/sort)
-    bool  historyDragging        = false;          // click-drag scroll in the list body
-    float historyDragAnchorMouseY = 0.0f;
-    float historyDragAnchorScroll = 0.0f;
+    Scroll historyScroll;           // px scrolled from top (reset on entry/sort)
     int   pressedHistoryHeader   = -1;             // -1 none, 0 = Ended At header, 1 = Score header
     bool  pressedHistoryBack     = false;          // small top-left back-button latch
     // Transient status toast on the History screen (e.g. the export-saved path). Shown until
@@ -216,11 +246,8 @@ struct App {
     bool  debugSliderDragging  = false;
 
     // Settings screen (one scrolling page; scroll/drag/tap mirrors the History screen).
-    float settingsScroll = 0.0f;
+    Scroll settingsScroll;
     bool  settingsScrollReset = true;      // reset scroll + latches + toast on next draw (set on entry)
-    bool  settingsDragging = false;        // click-drag scroll in the list body
-    float settingsDragAnchorMouseY = 0.0f;
-    float settingsDragAnchorScroll = 0.0f;
     int   settingsActiveSlider = -1;       // row index whose inline slider captured the press (-1 none)
     bool  pressedSettingsBack = false;
     std::string settingsToastMsg;          // transient toast (export-all / clear / reset feedback)
@@ -229,6 +256,58 @@ struct App {
     bool confirmClearHistory  = false;  bool confirmClearConsumeClick     = false;
     bool confirmExportAll     = false;  bool confirmExportAllConsumeClick = false;
     bool confirmResetSettings = false;  bool confirmResetConsumeClick     = false;
+
+    // Customization hub: the themes list (Default + data/themes/*.json). Reloaded on entry and after
+    // the editor saves/deletes (themesNeedsReload), never per frame. See src/ui_theme.cpp.
+    std::vector<ThemeEntry> themes;
+    bool  themesNeedsReload = true;
+    bool  themesLaidOutGrid = true;           // the view the hub last LAID OUT; a change resets the scroll
+                                              // at the top of the next frame (see drawCustomization)
+    Scroll themesScroll;                // History-style wheel + click-drag scroll
+    bool  pressedThemesBack = false;
+    bool  pressedThemesNew  = false;          // the pinned "New theme" button latch
+    bool  pressedThemesView = false;          // header: compact <-> grid view toggle
+    bool  pressedThemesImport = false;        // header: import
+    // Reorder drag (grab the hamburger handle): the dragged entry floats under the pointer while the
+    // others shift to show where it will land; release commits the order to cfg.themeOrderPath.
+    int   themesDragIdx = -1;                 // index in app.themes being dragged (-1 none)
+    int   themesDropIdx = -1;                 // slot it would land in
+    float themesDragGrabX = 0.0f, themesDragGrabY = 0.0f; // pointer offset inside the grabbed slot
+    // The grid view's preview scene: ONE Game drawn through ONE Renderer that is re-themed per card
+    // (Renderer::setTheme), so every card shows the same board. Reseeded on entry from the main menu.
+    std::unique_ptr<Game>     hubPreviewGame;
+    std::unique_ptr<Renderer> hubPreviewRenderer;
+    bool  hubPreviewReseed = true;
+    std::string themesToastMsg;               // export / delete feedback (GetTime()-timed, written in ui_theme.cpp)
+    double      themesToastUntil = 0.0;
+    bool  confirmDeleteTheme = false;  bool confirmDeleteThemeConsumeClick = false;
+    std::string pendingDeleteThemeId, pendingDeleteThemeName;
+
+    // ── Theme Editor (Screen::ThemeEditor). editTheme/editBaseline/editPal are at the top of App. ──
+    // Explicit Save + Discard: edits live in editTheme until Save writes themesDir/<editId>.json;
+    // Back with unsaved changes raises the discard confirm. Nothing here is persisted.
+    std::string editId;                       // store id being edited; "" until a NEW theme is first saved
+    bool  editIsNew = false;                  // not on disk yet (New / Duplicate): Save creates the file
+    std::unique_ptr<Game>     previewGame;    // the frozen dummy scene (score 100, banded random rows)
+    std::unique_ptr<Renderer> previewRenderer;// draws previewGame from editTheme/editPal
+    Scroll editScroll;                  // collapsing-header scroll: the first (H0-Hmin) px shrink the scene
+    enum class EditCapture { None, Sv, Hue };
+    EditCapture editCapture = EditCapture::None; // a press on a picker square / hue bar captures the drag
+    int   editCaptureTarget = -2;             // which picker target the capture edits (see editOpenPicker)
+    int   editOpenPicker = -1;                // accordion picker under: -1 none, 0 ball, 1 background, 2 accent
+                                              // (the ramp-stop picker, target -1, is always shown under the ramp)
+    int   editSelectedStop = 0;               // ramp editor selection [0, editTheme.blocks.size())
+    float editHsvH = 0.0f, editHsvS = 0.0f, editHsvV = 1.0f; // picker HSV state (hue survives s/v == 0)
+    int   editHsvFor = -2;                    // the target editHsv* describes (-2 none) — resynced on switch
+    enum class EditField { None, Name, Hex };
+    EditField   editFocus = EditField::None;  // focused text field (desktop keyboard / Raymob soft keyboard)
+    int         editFocusTarget = -2;         // Hex field: which picker target it edits
+    std::string editBuf, editBufOriginal;     // field buffer + the value ESC restores
+    bool  pressedEditBack = false;
+    bool  pressedEditSave = false;
+    bool  confirmDiscardEdit = false;  bool confirmDiscardConsumeClick = false;
+    std::string editToastMsg;
+    double      editToastUntil = 0.0;
 
     // Live-sim readouts / hooks for the Settings overlays and the Game Over screen.
     double lastFfFactor = 1.0;             // speed factor applied by the latest stepSimulation frame
@@ -249,6 +328,40 @@ bool tryRestoreFromLog(App& app, const Config& cfg);
 // doesn't see Config, so the Settings screen's toggles reach it through this — called after every
 // Game construction and again whenever one of those settings changes mid-session.
 void applyGameTuning(Game& g, const Config& cfg);
+
+// Resolve cfg.themeId ("default" or a themesDir/<id>.json slug) into app.theme + app.pal; an unknown
+// or unreadable id falls back to the built-in Default. Called at startup right after loadSettings
+// (BEFORE any Renderer exists — tryRestoreFromLog builds one) and whenever the setting changes.
+void loadActiveTheme(App& app, const Config& cfg);
+
+// Make `id` the active theme: load it (falling back to Default, which also rewrites cfg.themeId),
+// resolve the palette in place so live renderers follow, and persist the choice via saveSettings.
+void setActiveTheme(App& app, Config& cfg, const std::string& id);
+
+// ── Theme Editor lifecycle (src/ui_theme.cpp draws it) ──────────────────────────────────────────
+// Open the editor on a copy of `src`. `id` is its store id ("" + isNew=true for a theme that is not on
+// disk yet: New / Duplicate — Save then picks a fresh slug from the name). Builds the preview scene.
+void openThemeEditor(App& app, const Config& cfg, const Theme& src, const std::string& id, bool isNew);
+// The score every dummy preview scene (Theme Editor + hub cards) is frozen at. The top value band ends
+// here too, so a preview never shows a block the score could not have produced.
+inline constexpr int PREVIEW_SCENE_SCORE = 99;
+
+// Seed a frozen preview scene into `g`/`r`: PREVIEW_SCENE_SCORE with rows 7..1 holding 2-4 random blocks
+// in the value bands [80,99] [60,80] [40,60] [30,40] [20,30] [10,20] [1,10] (top-down; the top buffer row and
+// the bottom game-over row stay empty), the resting ball at cfg.ballStart, and the aim ray along a
+// random legal upward direction. Random per call; frozen afterwards.
+void seedPreviewScene(Game& g, Renderer& r, const Config& cfg);
+// The editor's preview pair (previewGame/previewRenderer, drawn from editTheme/editPal).
+void seedThemePreview(App& app, const Config& cfg);
+// The hub grid's shared preview pair; (re)built when hubPreviewReseed is set or it does not exist yet.
+void ensureHubPreview(App& app, const Config& cfg);
+// Save editTheme to themesDir/<editId>.json (allocating the id for a new theme). If it is the active
+// theme, app.theme/pal follow in place. Returns false with a toast-ready reason (empty name, I/O).
+bool saveThemeEdits(App& app, Config& cfg, std::string& msg);
+// Unsaved changes? (a never-saved new theme always counts)
+bool themeEditDirty(const App& app);
+// Tear down the preview and return to the Customization hub (which reloads its list).
+void exitThemeEditor(App& app);
 
 // Open the replay viewer for the game at physical line `lineIndex` of the history store (`id` is
 // the game's stored id, shown to the user). Builds a separate replayGame/replayRenderer and moves

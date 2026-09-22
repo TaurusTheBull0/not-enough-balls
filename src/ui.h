@@ -1,12 +1,15 @@
 #pragma once
 // Immediate-mode UI "chrome" for Not Enough Balls: the main menu + confirm modal, the Game Over
-// screen, the in-game HUD buttons, the Settings page, and the Customization placeholder. Each
+// screen, the in-game HUD buttons, and the Settings page (the Customization hub + Theme Editor are
+// in ui_theme.cpp, sharing helpers via ui_internal.h). Each
 // per-screen function draws AND handles its own input, self-guarding on app.screen. This is the
 // only module besides main.cpp / renderer.cpp that includes raylib.
 #include <raylib.h>
 #include "app.h"   // App, Config, Layout
 
 // Game textures, loaded by main() after InitWindow (the UI is their only user, so they live here).
+// Every chrome icon is PURE WHITE on alpha, so the tint passed to DrawTexturePro IS the displayed
+// color (the palette's icon* roles). `title` (title.png) is white-on-alpha too.
 struct Assets {
     Texture2D sprint{};    // assets/sprint.png
     Texture2D fast{};      // assets/fast_forward.png
@@ -21,13 +24,27 @@ struct Assets {
     Texture2D pause{};     // assets/pause.png   (Debug page: hold the simulation)
     Texture2D forward{};   // assets/forward.png (Debug page: next round; triangle fallback if absent)
     Texture2D reverse{};   // assets/reverse.png (Debug page: previous round; triangle fallback if absent)
+    // Customization hub / Theme Editor controls. Each falls back to a labeled text button while its PNG
+    // is absent (id == 0), so the pages work before the art exists.
+    Texture2D importIcon{};// assets/import.png    (hub header: import a theme file)
+    Texture2D grid{};      // assets/grid.png      (hub header: switch to the card grid)
+    Texture2D list{};      // assets/list.png      (hub header: switch to the compact list)
+    Texture2D edit{};      // assets/edit.png      (hub row/card: open the editor)
+    Texture2D copy{};      // assets/copy.png      (hub row/card: edit a copy of the theme)
+    Texture2D save{};      // assets/save.png      (editor header: save)
+    Texture2D reset{};     // assets/reset.png     (editor: restore the Default ramp stops)
 };
 
-// Background palette (formerly locals in main()).
-inline constexpr Color BACKGROUND_COLOR_1 = {32, 32, 32, 255}; // grid / menu fill
-inline constexpr Color BACKGROUND_COLOR_2 = {38, 38, 38, 255}; // in-game margins
+// (The background colors formerly hard-coded here are palette roles now: app.pal.bg / bgMargin.)
 
 namespace ui {
+
+// Load / free every texture in `Assets` (one list, shared by main() and tests/ui_smoke.cpp so they can
+// never drift). Icons are mipmapped + trilinear: they are 256 px PNGs drawn at 20-60 px, and raylib's
+// default POINT filter with no mipmaps makes that downscale alias badly. A missing file leaves id 0 and
+// every call site falls back. Needs the GL context: call after InitWindow, free before CloseWindow.
+void loadAssets(Assets& a);
+void unloadAssets(Assets& a);
 
 // --- shared widgets (collapse the previously-duplicated drawing) ---
 
@@ -45,7 +62,11 @@ void drawGameOver(App& app, const Layout& lo);
 void drawSpeedButtons(App& app, const Config& cfg, const Assets& assets, const Layout& lo);
 void drawInGameBackButton(App& app, const Config& cfg, const Assets& assets, const Layout& lo);
 void drawMainMenu(App& app, const Config& cfg, const Assets& assets, const Layout& lo);
-void drawPlaceholder(App& app, const Assets& assets, const Layout& lo); // Customization only
+// Customization hub (Screen::Customization): the themes list — tap to select, Edit / Duplicate,
+// export, delete, plus a pinned "New theme" — and the Theme Editor page (Screen::ThemeEditor) it
+// opens. Both live in src/ui_theme.cpp. They take Config& because the active theme id is a setting.
+void drawCustomization(App& app, Config& cfg, const Assets& assets, const Layout& lo);
+void drawThemeEditor(App& app, Config& cfg, const Assets& assets, const Layout& lo);
 
 // One scrolling Settings page (History-style scroll/drag/tap): speed & fast-forward tuning,
 // effects/display toggles, data tools, and an Advanced section. Mutates Config directly — the

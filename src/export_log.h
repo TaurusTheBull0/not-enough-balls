@@ -6,7 +6,7 @@
 // raw line at its physical `lineIndex` and write it back out unchanged (the exported file is
 // byte-identical to the store line, so it round-trips into the Debug page, Config::debugSourcePath).
 //
-// Behaviour is platform-specific (see export_log.cpp):
+// Behavior is platform-specific (see export_log.cpp):
 //   Desktop: writes "exports/not_enough_balls_game_<id>.json" next to the run (created on demand), returning
 //            the path in `outMsg`.
 //   Android: hands the record to NativeLoader.exportDocument() via JNI, which launches the system
@@ -24,6 +24,20 @@
 // was written; on Android it means the picker was launched (the write's success is reported by the
 // Java side). `outMsg` receives a short status string suitable for an on-screen toast.
 bool exportGameRecord(const char* historyPath, long lineIndex, long id, std::string& outMsg);
+
+// The platform-split write itself, shared by exportGameRecord and the theme export (ui_theme.cpp):
+// desktop writes exports/<fileName> (created on demand), Android hands `content` to the SAF picker.
+// `content` is written verbatim (include the trailing newline yourself).
+bool exportTextDocument(const std::string& fileName, const std::string& content, std::string& outMsg);
+
+// Theme import. Desktop: there is no file picker -- the player drops not_enough_balls_theme_*.json files into
+// THEME_IMPORT_DIR_DESKTOP and taps Import (theme.h importThemesFromDir); requestImportDocument returns
+// false there. Android: launches the system "open document" (SAF) picker via
+// NativeLoader.importDocument(String targetPath); the Java side copies the chosen file to `targetPath`
+// (written as <targetPath>.part, then renamed, so it is never read half-written) and the hub polls for
+// it (App::importPending). Returns true when the picker was launched.
+inline constexpr const char* THEME_IMPORT_DIR_DESKTOP = "exports";
+bool requestImportDocument(const std::string& targetPath, std::string& outMsg);
 
 // Export EVERY finished game in the store in ONE pass over the file (desktop: one
 // exports/not_enough_balls_game_<id>.json per record, skipping abandoned finalScore==0 lines exactly like

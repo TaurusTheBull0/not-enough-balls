@@ -164,7 +164,7 @@ void Game::update(double dt) {
             const Path* p0 = spawnPath ? spawnPath : (paths.empty() ? &currentPath : paths.front().get());
             // Sub-frame stagger. pendingSpawns.front() (<= 0) is how far PAST its spawn moment
             // this ball already is; the overshoot `o = -front` (in [0, dt)) is the time it should
-            // already have travelled within this frame. Spawn it at time `o - dt` so the shared
+            // already have traveled within this frame. Spawn it at time `o - dt` so the shared
             // +dt advance in the stepping loop below lands it at exactly `o`. Without this, every
             // ball whose timer crosses zero in the same frame starts at time 0 and they collapse
             // into one cluster; at high fast-forward dt > spawnInterval, so clusters end up

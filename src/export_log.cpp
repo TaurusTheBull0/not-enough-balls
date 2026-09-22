@@ -51,6 +51,8 @@ static bool androidExportDocument(const std::string& suggestedName, const std::s
         env->DeleteLocalRef(jName);
         env->DeleteLocalRef(jContent);
         ok = true;
+    } else {
+        env->ExceptionClear(); // GetMethodID left a pending NoSuchMethodError; JNI aborts if we don't
     }
     env->DeleteLocalRef(cls);
     DetachCurrentThread();
@@ -65,10 +67,12 @@ bool exportGameRecord(const char* historyPath, long lineIndex, long id, std::str
         return false;
     }
 
-    const std::string fileName = "not_enough_balls_game_" + std::to_string(id) + ".json";
+    return exportTextDocument("not_enough_balls_game_" + std::to_string(id) + ".json", line + "\n", outMsg);
+}
 
+bool exportTextDocument(const std::string& fileName, const std::string& content, std::string& outMsg) {
 #if defined(PLATFORM_ANDROID)
-    const bool ok = androidExportDocument(fileName, line);
+    const bool ok = androidExportDocument(fileName, content);
     outMsg = ok ? "Choose a location..." : "Export failed";
     return ok;
 #else
@@ -78,7 +82,7 @@ bool exportGameRecord(const char* historyPath, long lineIndex, long id, std::str
 
     std::ofstream ofs(outPath, std::ios::trunc | std::ios::binary);
     if (ofs) {
-        ofs << line << '\n';
+        ofs << content;
         ofs.flush();
     }
     if (!ofs || !ofs.good()) {
@@ -87,6 +91,34 @@ bool exportGameRecord(const char* historyPath, long lineIndex, long id, std::str
     }
     outMsg = "Saved: " + outPath;
     return true;
+#endif
+}
+
+bool requestImportDocument(const std::string& targetPath, std::string& outMsg) {
+#if defined(PLATFORM_ANDROID)
+    JNIEnv* env = AttachCurrentThread();
+    if (env == nullptr) { outMsg = "Import failed"; return false; }
+    jobject activity = GetNativeLoaderInstance();
+    if (activity == nullptr) { DetachCurrentThread(); outMsg = "Import failed"; return false; }
+    jclass    cls = env->GetObjectClass(activity);
+    jmethodID mid = env->GetMethodID(cls, "importDocument", "(Ljava/lang/String;)V");
+    bool ok = false;
+    if (mid != nullptr) {
+        jstring jPath = env->NewStringUTF(targetPath.c_str());
+        env->CallVoidMethod(activity, mid, jPath);
+        env->DeleteLocalRef(jPath);
+        ok = true;
+    } else {
+        env->ExceptionClear(); // NativeLoader.importDocument isn't in the Java yet: clear, toast, carry on
+    }
+    env->DeleteLocalRef(cls);
+    DetachCurrentThread();
+    outMsg = ok ? "Choose a theme file..." : "Import unavailable (NativeLoader.importDocument missing)";
+    return ok;
+#else
+    (void)targetPath;
+    outMsg = "Drop not_enough_balls_theme_*.json into exports/ and tap Import";
+    return false;
 #endif
 }
 

@@ -1,38 +1,13 @@
 #include "settings.h"
+#include "json_util.h"  // the flat one-line JSON readers shared with theme.cpp
+#include "theme.h"      // isValidSlug / DEFAULT_THEME_ID for the "theme" key
 #include <algorithm>
 #include <cmath>
-#include <cstring>
 #include <fstream>
 #include <iomanip>
 #include <string>
 
 namespace {
-
-// Find `keyWithColon` (e.g. "\"speedMultiplier\":") and stod the number after it — the same
-// key-scan + try/catch idiom as game_log.cpp's parseScalar. Returns false (out untouched) if the
-// key is absent or unparseable.
-bool readNum(const std::string& s, const char* keyWithColon, double& out) {
-    size_t k = s.find(keyWithColon);
-    if (k == std::string::npos) return false;
-    size_t i = k + std::strlen(keyWithColon);
-    while (i < s.size() && s[i] == ' ') ++i;
-    try {
-        out = std::stod(s.substr(i));
-        return true;
-    } catch (...) {
-        return false;
-    }
-}
-
-bool readBool(const std::string& s, const char* keyWithColon, bool& out) {
-    size_t k = s.find(keyWithColon);
-    if (k == std::string::npos) return false;
-    size_t i = k + std::strlen(keyWithColon);
-    while (i < s.size() && s[i] == ' ') ++i;
-    if (s.compare(i, 4, "true") == 0  || (i < s.size() && s[i] == '1')) { out = true;  return true; }
-    if (s.compare(i, 5, "false") == 0 || (i < s.size() && s[i] == '0')) { out = false; return true; }
-    return false;
-}
 
 // Clamp into the range; a non-finite value (stod parses "nan"/"inf", which would sail straight
 // through std::clamp) falls back to the built-in default instead.
@@ -44,10 +19,10 @@ double clampNum(double v, const NumRange& r, double def) {
 } // namespace
 
 void loadSettings(Config& cfg) {
-    std::ifstream ifs(cfg.settingsPath, std::ios::in | std::ios::binary);
-    if (!ifs) return; // first run: keep the defaults
-    std::string s((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
-    if (s.empty()) return;
+    using jsonu::readNum;
+    using jsonu::readBool;
+    const std::string s = jsonu::slurpFile(cfg.settingsPath);
+    if (s.empty()) return; // first run (or unreadable): keep the defaults
 
     const Config def{}; // built-in defaults, the fallback for garbage values
     const SettingsRanges& R = SETTINGS_RANGES;
@@ -89,6 +64,12 @@ void loadSettings(Config& cfg) {
     if (readBool(s, "\"autoExportFinishedGames\":", b)) cfg.autoExportFinishedGames = b;
     if (readBool(s, "\"statsOverlay\":", b))            cfg.statsOverlay = b;
     if (readBool(s, "\"soundEnabled\":", b))            cfg.soundEnabled = b;
+    if (readBool(s, "\"themesGridView\":", b))          cfg.themesGridView = b;
+    // The active color theme: a slug naming themesDir/<id>.json, or "default". Anything that is not a
+    // valid slug is ignored (keeps "default"); a valid slug whose file is missing is resolved to
+    // Default later by loadActiveTheme, so a deleted theme can never break startup.
+    std::string id;
+    if (jsonu::readStr(s, "\"theme\":", id) && isValidSlug(id)) cfg.themeId = id;
     // "version" is deliberately ignored for now (tolerated hook for future migration).
 }
 
@@ -112,12 +93,15 @@ void saveSettings(const Config& cfg) {
         << ",\"statsOverlay\":"            << cfg.statsOverlay
         << ",\"soundEnabled\":"            << cfg.soundEnabled
         << ",\"soundVolume\":"             << cfg.soundVolume
+        << ",\"theme\":\""                 << (isValidSlug(cfg.themeId) ? cfg.themeId : std::string(DEFAULT_THEME_ID)) << '"'
+        << ",\"themesGridView\":"          << cfg.themesGridView
         << "}\n";
 }
 
 void resetSettingsToDefaults(Config& cfg) {
     const Config def{};
-    // Field-by-field, NEVER a whole-struct copy: that would clobber the setDataDir'd paths.
+    // Field-by-field, NEVER a whole-struct copy: that would clobber the setDataDir'd paths (themesDir
+    // included — it is a path, not a setting, and stays put).
     cfg.speedMultiplier         = def.speedMultiplier;
     cfg.ffPerScore              = def.ffPerScore;
     cfg.sprintEnabled           = def.sprintEnabled;
@@ -133,4 +117,6 @@ void resetSettingsToDefaults(Config& cfg) {
     cfg.statsOverlay            = def.statsOverlay;
     cfg.soundEnabled            = def.soundEnabled;
     cfg.soundVolume             = def.soundVolume;
+    cfg.themeId                 = def.themeId; // the caller re-resolves via loadActiveTheme
+    cfg.themesGridView          = def.themesGridView;
 }

@@ -4,6 +4,7 @@
 #include "export_log.h" // exportGameRecord() for the History row's export button
 #include "settings.h"   // SETTINGS_RANGES / save + reset for the Settings screen
 #include "sound.h"      // uiClick() on every committed activation + the SOUND settings rows
+#include "ui_internal.h" // shared helpers (pressedOver/uiClick/drawConfirmModal/...) + RlPalette
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -16,13 +17,13 @@ namespace ui {
 // permanently highlighted. Buttons therefore tint only while the pointer is actually held down on
 // them — highlight on press, not on hover. (Press/release HIT-TESTING still uses CheckCollisionPointRec
 // directly; this helper is only for the visual tint.)
-static bool pressedOver(Vector2 mp, Rectangle r) {
+bool pressedOver(Vector2 mp, Rectangle r) {
     return IsMouseButtonDown(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(mp, r);
 }
 
 // One tap cue per COMMITTED activation (release-on-the-same-control, keyboard shortcut, etc.).
 // Sprinkled at each commit site because the chrome has no shared button funnel.
-static void uiClick() { sound::play(sound::Id::UiClick); }
+void uiClick() { sound::play(sound::Id::UiClick); }
 
 void drawShadowText(const char* text, int x, int y, float fontSize, float spacing,
                     Color fg, Color shadow, int dx, int dy) {
@@ -41,11 +42,241 @@ void drawRoundedButton(Rectangle r, const char* label, Color bg, Color fg,
     DrawTextEx(GetFontDefault(), label, { (float)tx, (float)ty }, (float)fs, letterSpacing, fg);
 }
 
+namespace {
+// MSAA (main.cpp's FLAG_MSAA_4X_HINT) smooths GEOMETRY only -- it does nothing for texture sampling, so
+// a 256 px icon drawn at 23 px with the default POINT filter samples one texel in nine and thin strokes
+// break up. A mipmap chain + trilinear filtering is what actually fixes it.
+Texture2D loadIconTexture(const char* path) {
+    Texture2D t = LoadTexture(path);
+    if (t.id == 0) return t;
+    GenTextureMipmaps(&t);
+    SetTextureFilter(t, t.mipmaps > 1 ? TEXTURE_FILTER_TRILINEAR : TEXTURE_FILTER_BILINEAR);
+    return t;
+}
+} // namespace
+
+void loadAssets(Assets& a) {
+    a.sprint     = loadIconTexture("assets/sprint.png");
+    a.fast       = loadIconTexture("assets/fast_forward.png");
+    a.hamburger  = loadIconTexture("assets/hamburger.png");
+    a.back       = loadIconTexture("assets/back.png");
+    a.title      = loadIconTexture("assets/title.png");
+    a.favorite   = loadIconTexture("assets/favorite.png");
+    a.del        = loadIconTexture("assets/delete.png");
+    a.exportIcon = loadIconTexture("assets/export.png");
+    a.play       = loadIconTexture("assets/play.png");
+    a.pause      = loadIconTexture("assets/pause.png");
+    a.forward    = loadIconTexture("assets/forward.png"); // Debug next-round (triangle fallback if missing)
+    a.reverse    = loadIconTexture("assets/reverse.png"); // Debug prev-round (triangle fallback if missing)
+    a.importIcon = loadIconTexture("assets/import.png");
+    a.grid       = loadIconTexture("assets/grid.png");
+    a.list       = loadIconTexture("assets/list.png");
+    a.edit       = loadIconTexture("assets/edit.png");
+    a.copy       = loadIconTexture("assets/copy.png");
+    a.save       = loadIconTexture("assets/save.png");
+    a.reset      = loadIconTexture("assets/reset.png");
+}
+
+void unloadAssets(Assets& a) {
+    for (Texture2D* t : { &a.sprint, &a.fast, &a.hamburger, &a.back, &a.title, &a.favorite, &a.del,
+                          &a.exportIcon, &a.play, &a.pause, &a.forward, &a.reverse, &a.importIcon,
+                          &a.grid, &a.list, &a.edit, &a.copy, &a.save, &a.reset }) {
+        if (t->id != 0) UnloadTexture(*t);
+        *t = Texture2D{};
+    }
+}
+
+void drawIcon(const Texture2D& tex, Rectangle dst, Color tint) {
+    if (tex.id == 0) return;
+    Rectangle src{ 0, 0, (float)tex.width, (float)tex.height };
+    DrawTexturePro(tex, src, dst, { 0, 0 }, 0.0f, tint);
+}
+
+Rectangle headerBackRect(const Layout& lo) {
+    const double ppu = lo.pxPerUnit;
+    const int pad = std::max(12, (int)std::lround(ppu * 0.25));
+    int bb    = std::max(28, (int)std::lround(ppu * 0.6));
+    int backX = pad;
+    int backY = std::max(pad, (lo.gridY - bb) / 2);
+    return Rectangle{ (float)backX, (float)backY, (float)bb, (float)bb };
+}
+
+void drawHeaderChrome(const Assets& assets, const Layout& lo, const char* title, const RlPalette& P) {
+    Rectangle br = headerBackRect(lo);
+    if (assets.back.id != 0) drawIcon(assets.back, br, P.icon);
+    else drawShadowText("<", (int)br.x, (int)br.y, br.height, 1.0f, P.text, P.shadow, 1, 1);
+    int   tfs = std::max(22, std::min((int)std::lround(lo.pxPerUnit * 0.5), 64));
+    float tsp = std::max(1.0f, (float)tfs * 0.06f);
+    Vector2 tsz = MeasureTextEx(GetFontDefault(), title, (float)tfs, tsp);
+    drawShadowText(title, (GetScreenWidth() - (int)tsz.x) / 2, (int)br.y + ((int)br.height - tfs) / 2,
+                   (float)tfs, tsp, P.text, P.shadow, 2, 2);
+}
+
+void drawHeaderChromeFit(const Assets& assets, const Layout& lo, const char* title, const RlPalette& P, int rightReservedPx) {
+    Rectangle br = headerBackRect(lo);
+    if (assets.back.id != 0) drawIcon(assets.back, br, P.icon);
+    else drawShadowText("<", (int)br.x, (int)br.y, br.height, 1.0f, P.text, P.shadow, 1, 1);
+    const int sw = GetScreenWidth();
+    const int gap = std::max(10, (int)std::lround(lo.pxPerUnit * 0.15));
+    const int left = (int)(br.x + br.width) + gap;
+    const int right = sw - rightReservedPx - gap;
+    int   tfs = std::max(22, std::min((int)std::lround(lo.pxPerUnit * 0.5), 64));
+    float tsp = std::max(1.0f, (float)tfs * 0.06f);
+    Vector2 tsz = MeasureTextEx(GetFontDefault(), title, (float)tfs, tsp);
+    // Prefer window-centered; if the controls crowd it, shrink until it fits the free span, then center there.
+    int tx = (sw - (int)tsz.x) / 2;
+    if (tx < left || tx + (int)tsz.x > right) {
+        while (tfs > 14 && (int)tsz.x > right - left) {
+            tfs -= 2; tsp = std::max(1.0f, (float)tfs * 0.06f);
+            tsz = MeasureTextEx(GetFontDefault(), title, (float)tfs, tsp);
+        }
+        tx = left + std::max(0, (right - left - (int)tsz.x) / 2);
+    }
+    drawShadowText(title, tx, (int)br.y + ((int)br.height - tfs) / 2, (float)tfs, tsp, P.text, P.shadow, 2, 2);
+}
+
+void drawToast(const std::string& msgStr, double until, const Layout& lo, int anchorBottomY, const RlPalette& P) {
+    if (msgStr.empty() || GetTime() >= until) return;
+    const char*  msg = msgStr.c_str();
+    const double ppu = lo.pxPerUnit;
+    const int    sw  = GetScreenWidth();
+    const int    pad = std::max(12, (int)std::lround(ppu * 0.25));
+    int   tfs = std::max(14, std::min((int)std::lround(ppu * 0.28), 34));
+    float tsp = std::max(1.0f, (float)tfs * 0.06f);
+    Vector2 tsz = MeasureTextEx(GetFontDefault(), msg, (float)tfs, tsp);
+    int padX = std::max(10, (int)std::lround(ppu * 0.20));
+    int padY = std::max(6,  (int)std::lround(ppu * 0.12));
+    int boxW = (int)tsz.x + 2 * padX;
+    int boxH = (int)tsz.y + 2 * padY;
+    int boxX = std::max(pad, (sw - boxW) / 2);
+    int boxY = anchorBottomY - boxH - std::max(8, (int)std::lround(ppu * 0.25));
+    DrawRectangleRounded(Rectangle{ (float)boxX, (float)boxY, (float)boxW, (float)boxH }, 0.4f, 8, P.toast);
+    drawShadowText(msg, boxX + padX, boxY + padY, (float)tfs, tsp, P.text, P.shadow, 1, 1);
+}
+
+Rectangle speedIconRect(const std::function<Vec2D<int>(const Vec2D<double>&)>& viewToWin, double pxPerUnit,
+                        Vec2D<int> gridDim, double blockWidth, bool leftHanded) {
+    // Row gridDim.y-1 is the always-empty buffer row, so both candidate cells are clear of blocks.
+    double bxView = leftHanded ? 0.5 : static_cast<double>(gridDim.x) - 0.5;
+    Vec2D<int> c = viewToWin(Vec2D<double>(bxView, static_cast<double>(gridDim.y) - 0.5));
+    int cellPx = static_cast<int>(std::round(blockWidth * pxPerUnit));
+    const int btnSize = std::max(24, static_cast<int>(std::round(cellPx * 0.7)));
+    return Rectangle{ (float)(c.x - btnSize / 2), (float)(c.y - btnSize / 2), (float)btnSize, (float)btnSize };
+}
+
+namespace {
+// Scroll feel. The glide is exponential (velocity *= DECAY each second), which is what iOS/Android
+// lists do: fast at first, a long soft tail. STOP ends the tail once it is invisible. MAX_VEL keeps
+// one dropped frame from launching the list into orbit, and VEL_TAU smooths the per-frame sampling
+// without lagging a genuine flick.
+constexpr float SCROLL_DECAY_PER_SEC = 0.135f; // velocity left after 1 s of gliding
+constexpr float SCROLL_STOP          = 24.0f;  // px/s
+constexpr float SCROLL_MAX_VEL       = 9000.0f;// px/s
+constexpr float SCROLL_VEL_TAU       = 0.045f; // s, velocity smoothing
+// Ends: a drag stretches past them with rising resistance (asymptote RUBBER_FRAC x viewport), a
+// glide that runs off the end is absorbed in OVER_TAU, and SPRING_TAU eases the surface back.
+constexpr float SCROLL_RUBBER_FRAC   = 0.35f;
+constexpr float SCROLL_SPRING_TAU    = 0.075f; // s
+constexpr float SCROLL_OVER_TAU      = 0.035f; // s
+
+// Resistance curve: 1:1 for the first pixels, asymptotically capped at `maxOver`.
+float rubber(float x, float maxOver) { return x / (1.0f + x / maxOver); }
+float overLimit(float viewportH) { return std::max(48.0f, viewportH * SCROLL_RUBBER_FRAC); }
+
+void trackVelocity(Scroll& s) {
+    const double now = GetTime();
+    const float dt = (float)(now - s.lastTime);
+    if (dt <= 1e-4f) return;
+    const float inst = (s.offset - s.lastOffset) / dt;
+    s.velocity += (inst - s.velocity) * (1.0f - std::exp(-dt / SCROLL_VEL_TAU));
+    s.velocity = std::clamp(s.velocity, -SCROLL_MAX_VEL, SCROLL_MAX_VEL);
+    s.lastOffset = s.offset;
+    s.lastTime = now;
+}
+} // namespace
+
+void scrollPress(Scroll& s, float mouseY) {
+    s.velocity = 0.0f;            // a press catches a gliding list
+    s.dragging = true;
+    s.grabOffset = s.offset;
+    s.grabMouseY = mouseY;
+    s.lastOffset = s.offset;
+    s.lastTime = GetTime();
+}
+
+void scrollDrag(Scroll& s, float mouseY, float maxScroll, float viewportH) {
+    if (!s.dragging) return;
+    const float hi = std::max(0.0f, maxScroll);
+    const float raw = s.grabOffset - (mouseY - s.grabMouseY);   // 1:1 with the finger inside the ends
+    const float maxOver = overLimit(viewportH);
+    if (raw < 0.0f)     s.offset = -rubber(-raw, maxOver);
+    else if (raw > hi)  s.offset = hi + rubber(raw - hi, maxOver);
+    else                s.offset = raw;
+    trackVelocity(s);
+}
+
+void scrollRelease(Scroll& s) { s.dragging = false; } // the tracked velocity becomes the glide
+
+void scrollUpdate(Scroll& s, float maxScroll, float viewportH) {
+    if (s.dragging) return;                                  // the finger owns the offset
+    const float dt = std::min(GetFrameTime(), 0.05f);        // a hitch must not teleport the list
+    if (dt <= 0.0f) return;
+    const float hi = std::max(0.0f, maxScroll);
+    if (s.offset < 0.0f || s.offset > hi) {
+        // Past an end (overscrolled by a drag, or a glide that ran off): absorb and spring back.
+        const float target = (s.offset < 0.0f) ? 0.0f : hi;
+        const float maxOver = overLimit(viewportH);
+        s.offset = std::clamp(s.offset + s.velocity * dt, -maxOver, hi + maxOver);
+        s.velocity *= std::exp(-dt / SCROLL_OVER_TAU);
+        s.offset += (target - s.offset) * (1.0f - std::exp(-dt / SCROLL_SPRING_TAU));
+        if (std::fabs(s.offset - target) < 0.5f && std::fabs(s.velocity) < SCROLL_STOP) {
+            s.offset = target;
+            s.velocity = 0.0f;
+        }
+    } else if (s.velocity != 0.0f) {
+        s.offset += s.velocity * dt;
+        s.velocity *= std::pow(SCROLL_DECAY_PER_SEC, dt);
+        if (std::fabs(s.velocity) < SCROLL_STOP) s.velocity = 0.0f;
+    }
+    s.lastOffset = s.offset;     // keep the sampler honest for the next drag
+    s.lastTime = GetTime();
+}
+
+void scrollWheel(Scroll& s, float delta, float maxScroll) {
+    s.velocity = 0.0f;           // a notch is a direct move, not a throw
+    s.offset = std::clamp(s.offset - delta, 0.0f, std::max(0.0f, maxScroll));
+    s.lastOffset = s.offset;
+    s.lastTime = GetTime();
+}
+
+bool scrollWasTap(const Scroll& s, float mouseY) { return std::fabs(mouseY - s.grabMouseY) < TAP_SLOP_PX; }
+
+std::string fitText(const char* text, int fontSize, float spacing, float maxW) {
+    std::string s = text;
+    if (MeasureTextEx(GetFontDefault(), s.c_str(), (float)fontSize, spacing).x <= maxW) return s;
+    while (!s.empty()) {
+        s.pop_back();
+        const std::string probe = s + "...";
+        if (MeasureTextEx(GetFontDefault(), probe.c_str(), (float)fontSize, spacing).x <= maxW) return probe;
+    }
+    return s;
+}
+
+void drawHSlider(Rectangle track, double frac, int knobR, const RlPalette& P) {
+    DrawRectangle((int)track.x, (int)track.y, (int)track.width, (int)track.height, P.track);
+    int hx = (int)track.x + (int)std::lround(frac * track.width);
+    DrawRectangle((int)track.x, (int)track.y, hx - (int)track.x, (int)track.height, P.fill);
+    int cy = (int)(track.y + track.height * 0.5f);
+    DrawCircle(hx, cy, (float)knobR, P.text);
+    DrawCircle(hx, cy, (float)knobR * 0.55f, P.btn);
+}
+
 void drawGameOver(App& app, const Layout& lo) {
     if (!(app.screen == Screen::GameOver && app.game)) return;
+    const RlPalette P = toRl(app.pal);
 
     // Background consistent with menus
-    ClearBackground(BACKGROUND_COLOR_1);
+    ClearBackground(P.bg);
 
     // Title: GAME OVER
     const char* title = "GAME OVER";
@@ -54,7 +285,7 @@ void drawGameOver(App& app, const Layout& lo) {
     Vector2 ts = MeasureTextEx(GetFontDefault(), title, (float)titleSize, titleSpacing);
     int titleX = (GetScreenWidth() - (int)ts.x) / 2;
     int titleY = lo.gridY + 20 + (int)std::lround(lo.pxPerUnit);
-    drawShadowText(title, titleX, titleY, (float)titleSize, titleSpacing, WHITE, BLACK, 2, 2);
+    drawShadowText(title, titleX, titleY, (float)titleSize, titleSpacing, P.text, P.shadow, 2, 2);
 
     // Score line
     const char* scoreLbl = TextFormat("Score: %d", app.game->getScore());
@@ -63,7 +294,7 @@ void drawGameOver(App& app, const Layout& lo) {
     Vector2 ss = MeasureTextEx(GetFontDefault(), scoreLbl, (float)scoreSize, scoreSpacing);
     int scoreX = (GetScreenWidth() - (int)ss.x) / 2;
     int scoreY = titleY + (int)std::lround(ts.y) + std::max(10, (int)std::lround(lo.pxPerUnit * 0.5));
-    drawShadowText(scoreLbl, scoreX, scoreY, (float)scoreSize, scoreSpacing, WHITE, BLACK, 1, 1);
+    drawShadowText(scoreLbl, scoreX, scoreY, (float)scoreSize, scoreSpacing, P.text, P.shadow, 1, 1);
 
     // Back button styled like the rounded gray menu buttons
     int btnW = std::min(std::max(240, (int)std::lround(lo.pxPerUnit * 3.5)), GetScreenWidth() - 80);
@@ -73,8 +304,8 @@ void drawGameOver(App& app, const Layout& lo) {
     Rectangle r{ (float)btnX, (float)btnY, (float)btnW, (float)btnH };
     Vector2 mp = GetMousePosition();
     bool over = CheckCollisionPointRec(mp, r); // pointer over the button (used by the click latch below)
-    Color bg = pressedOver(mp, r) ? Color{ 80, 80, 80, 255 } : Color{ 64, 64, 64, 255 };
-    drawRoundedButton(r, "Back", bg, WHITE, 0.5f, 0.5f);
+    Color bg = pressedOver(mp, r) ? P.btnPressed : P.btn;
+    drawRoundedButton(r, "Back", bg, P.text, 0.5f, 0.5f);
 
     // Auto-export result (the Settings toggle), e.g. "Saved: exports/not_enough_balls_game_12.json".
     if (!app.gameOverExportMsg.empty()) {
@@ -83,7 +314,7 @@ void drawGameOver(App& app, const Layout& lo) {
         Vector2 esz = MeasureTextEx(GetFontDefault(), app.gameOverExportMsg.c_str(), (float)efs, esp);
         int ey = btnY + btnH + std::max(10, (int)std::lround(lo.pxPerUnit * 0.25));
         drawShadowText(app.gameOverExportMsg.c_str(), (GetScreenWidth() - (int)esz.x) / 2, ey,
-                       (float)efs, esp, Color{ 160, 160, 160, 255 }, BLACK, 1, 1);
+                       (float)efs, esp, P.textDisabled, P.shadow, 1, 1);
     }
 
     if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && over) {
@@ -107,6 +338,7 @@ void drawGameOver(App& app, const Layout& lo) {
 
 void drawSpeedButtons(App& app, const Config& cfg, const Assets& assets, const Layout& lo) {
     if (!(app.screen == Screen::InGame && app.game && app.game->isVolleyInProgress() && !app.sprintActive)) return;
+    const RlPalette P = toRl(app.pal);
 
     // Settings: left-handed mode mirrors the button from the top-RIGHT buffer cell to the top-LEFT
     // one (row gridDim.y-1 is the always-empty buffer, so both cells are guaranteed clear of blocks).
@@ -120,7 +352,7 @@ void drawSpeedButtons(App& app, const Config& cfg, const Assets& assets, const L
         if (icon.id == 0) return;
         Rectangle src{ 0, 0, (float)icon.width, (float)icon.height };
         Rectangle dst{ (float)bx, (float)by, (float)btnSize, (float)btnSize };
-        DrawTexturePro(icon, src, dst, { 0, 0 }, 0.0f, WHITE);
+        DrawTexturePro(icon, src, dst, { 0, 0 }, 0.0f, P.icon);
     };
     // Settings: Skip FF bypasses the fast-forward stage entirely — the button offers sprint the
     // moment the volley starts (gameplay.cpp additionally ignores the FF factor under this flag).
@@ -158,6 +390,7 @@ void drawSpeedButtons(App& app, const Config& cfg, const Assets& assets, const L
 
 void drawInGameBackButton(App& app, const Config& cfg, const Assets& assets, const Layout& lo) {
     if (app.screen != Screen::InGame) return;
+    const RlPalette P = toRl(app.pal);
 
     // Size similar to speed buttons
     int cellPx = static_cast<int>(std::round(app.game->getBlockWidth() * lo.pxPerUnit));
@@ -171,7 +404,7 @@ void drawInGameBackButton(App& app, const Config& cfg, const Assets& assets, con
     if (assets.hamburger.id != 0) {
         Rectangle src{ 0, 0, (float)assets.hamburger.width, (float)assets.hamburger.height };
         Rectangle dst{ (float)bx, (float)by, (float)btnSize, (float)btnSize };
-        DrawTexturePro(assets.hamburger, src, dst, { 0, 0 }, 0.0f, WHITE);
+        DrawTexturePro(assets.hamburger, src, dst, { 0, 0 }, 0.0f, P.icon);
     }
     if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
         Vector2 m = GetMousePosition();
@@ -194,6 +427,7 @@ void drawInGameBackButton(App& app, const Config& cfg, const Assets& assets, con
 
 void drawMainMenu(App& app, const Config& cfg, const Assets& assets, const Layout& lo) {
     if (app.screen != Screen::MainMenu) return;
+    const RlPalette P = toRl(app.pal);
 
     const char* title = "NOT ENOUGH BALLS";
     int titleSize = std::max(28, std::min((int)std::lround(lo.pxPerUnit * 0.9), 140));
@@ -201,7 +435,7 @@ void drawMainMenu(App& app, const Config& cfg, const Assets& assets, const Layou
     Vector2 ts = MeasureTextEx(GetFontDefault(), title, (float)titleSize, titleSpacing);
     int titleX = (GetScreenWidth() - (int)ts.x) / 2;
     int titleY = lo.gridY + 20 + (int)std::lround(lo.pxPerUnit);
-    drawShadowText(title, titleX, titleY, (float)titleSize, titleSpacing, WHITE, BLACK, 2, 2);
+    drawShadowText(title, titleX, titleY, (float)titleSize, titleSpacing, P.text, P.shadow, 2, 2);
 
     // Logo image centered directly above the text title.
     // Multiplier calibrated to the wordmark's share of the canvas (~84% of height in
@@ -216,7 +450,7 @@ void drawMainMenu(App& app, const Config& cfg, const Assets& assets, const Layou
         int dstY = titleY - gap - dstH - (int)std::lround(lo.pxPerUnit * 0.05);
         Rectangle src{ 0, 0, (float)assets.title.width, (float)assets.title.height };
         Rectangle dst{ (float)dstX, (float)dstY, (float)dstW, (float)dstH };
-        DrawTexturePro(assets.title, src, dst, { 0, 0 }, 0.0f, WHITE);
+        DrawTexturePro(assets.title, src, dst, { 0, 0 }, 0.0f, P.text); // white-on-alpha wordmark -> the text ink
     }
 
     // Center buttons in the window with dynamic sizing
@@ -226,15 +460,15 @@ void drawMainMenu(App& app, const Config& cfg, const Assets& assets, const Layou
     int spacing = std::max(12, std::min((int)std::lround(cellPx * 0.4), 48));
     int btnW = std::min(std::max(240, (int)std::lround(lo.pxPerUnit * 4.0)), GetScreenWidth() - 80);
     // One extra button on desktop only: the Debug page (Android drops it — the i==5 dispatch is
-    // #if'd out below). The five core buttons are ALWAYS centred as a block of five; the desktop
+    // #if'd out below). The five core buttons are ALWAYS centered as a block of five; the desktop
     // Debug button is appended BELOW them and deliberately left OUT of the centring math, so its
     // presence never shifts the other five up (Resume stays clear of the title logo either way).
     const int coreButtons = 5;
     int numButtons = coreButtons;
 #if !defined(PLATFORM_ANDROID)
-    numButtons = coreButtons + 1; // + Debug, hung below the centred five
+    numButtons = coreButtons + 1; // + Debug, hung below the centered five
 #endif
-    int totalH = coreButtons * btnH + (coreButtons - 1) * spacing; // centre on the five, not numButtons
+    int totalH = coreButtons * btnH + (coreButtons - 1) * spacing; // center on the five, not numButtons
     int startY = (GetScreenHeight() - totalH) / 2;
     startY += (int)std::lround(lo.pxPerUnit); // move buttons down by one view unit
     int cx = (GetScreenWidth() - btnW) / 2;
@@ -247,8 +481,8 @@ void drawMainMenu(App& app, const Config& cfg, const Assets& assets, const Layou
         Rectangle r{ (float)cx, (float)y, (float)btnW, (float)btnH };
         Vector2 mp = GetMousePosition();
         bool pressed = enabled && pressedOver(mp, r);
-        Color bg = enabled ? (pressed ? Color{ 80, 80, 80, 255 } : Color{ 64, 64, 64, 255 }) : Color{ 48, 48, 48, 255 };
-        Color fg = enabled ? WHITE : Color{ 160, 160, 160, 255 };
+        Color bg = enabled ? (pressed ? P.btnPressed : P.btn) : P.btnDisabled;
+        Color fg = enabled ? P.text : P.textDisabled;
         drawRoundedButton(r, label, bg, fg, btnRoundness, 0.56f);
         // Press latch per button
         if (!app.confirmNewGame && enabled && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && app.pressedMainMenuIndex == -1) {
@@ -277,6 +511,9 @@ void drawMainMenu(App& app, const Config& cfg, const Assets& assets, const Layou
                     app.historyNeedsReload = true; // reload the store + reset scroll on entry
                 } else if (i == 3) {
                     app.screen = Screen::Customization;
+                    app.themesNeedsReload = true; // reload data/themes + reset scroll on entry
+                    app.themesScroll = Scroll{};
+                    app.hubPreviewReseed = true;  // a fresh random preview scene per visit (grid view)
                 } else if (i == 4) {
                     app.screen = Screen::Settings;
                     app.settingsScrollReset = true; // reset scroll/latches/toast on entry
@@ -293,7 +530,7 @@ void drawMainMenu(App& app, const Config& cfg, const Assets& assets, const Layou
     // Confirmation modal to start a new game (clears current one)
     if (app.confirmNewGame) {
         // Backdrop overlay
-        DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(), Color{ 0, 0, 0, 140 });
+        DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(), P.scrim);
 
         // Dialog metrics
         int pad = std::max(12, (int)std::lround(lo.pxPerUnit * 0.35));
@@ -312,16 +549,16 @@ void drawMainMenu(App& app, const Config& cfg, const Assets& assets, const Layou
         int dlgY = (GetScreenHeight() - dlgH) / 2;
 
         // Dialog panel
-        DrawRectangleRounded(Rectangle{ (float)dlgX, (float)dlgY, (float)dlgW, (float)dlgH }, 0.2f, 10, Color{ 46, 46, 46, 255 });
+        DrawRectangleRounded(Rectangle{ (float)dlgX, (float)dlgY, (float)dlgW, (float)dlgH }, 0.2f, 10, P.panel);
 
         // Message (two lines, each centered)
         int msgY = dlgY + pad;
         int l1x = dlgX + (dlgW - (int)l1sz_m.x) / 2;
         int l2x = dlgX + (dlgW - (int)l2sz_m.x) / 2;
         float msgSpacing = std::max(1.0f, (float)fsMsg * 0.06f);
-        drawShadowText(line1, l1x, msgY, (float)fsMsg, msgSpacing, WHITE, BLACK, 1, 1);
+        drawShadowText(line1, l1x, msgY, (float)fsMsg, msgSpacing, P.text, P.shadow, 1, 1);
         int line2Y = msgY + (int)std::lround(l1sz_m.y) + lineGap;
-        drawShadowText(line2, l2x, line2Y, (float)fsMsg, msgSpacing, WHITE, BLACK, 1, 1);
+        drawShadowText(line2, l2x, line2Y, (float)fsMsg, msgSpacing, P.text, P.shadow, 1, 1);
 
         // Buttons
         int btnY = dlgY + dlgH - pad - btnH2;
@@ -329,10 +566,10 @@ void drawMainMenu(App& app, const Config& cfg, const Assets& assets, const Layou
         Rectangle rStart { (float)(dlgX + pad * 2 + btnW2), (float)btnY, (float)btnW2, (float)btnH2 };
         {
             Vector2 mp = GetMousePosition();
-            Color bgC = pressedOver(mp, rCancel) ? Color{ 80, 80, 80, 255 } : Color{ 64, 64, 64, 255 };
-            drawRoundedButton(rCancel, "Cancel", bgC, WHITE, 0.5f, 0.5f);
-            Color bgS = pressedOver(mp, rStart) ? Color{ 80, 80, 80, 255 } : Color{ 64, 64, 64, 255 };
-            drawRoundedButton(rStart, "Start New", bgS, WHITE, 0.5f, 0.5f);
+            Color bgC = pressedOver(mp, rCancel) ? P.btnPressed : P.btn;
+            drawRoundedButton(rCancel, "Cancel", bgC, P.text, 0.5f, 0.5f);
+            Color bgS = pressedOver(mp, rStart) ? P.btnPressed : P.btn;
+            drawRoundedButton(rStart, "Start New", bgS, P.text, 0.5f, 0.5f);
         }
 
         // Mouse interactions: latch press and require release on the same button
@@ -375,53 +612,14 @@ void drawMainMenu(App& app, const Config& cfg, const Assets& assets, const Layou
     }
 }
 
-void drawPlaceholder(App& app, const Assets& assets, const Layout& lo) {
-    if (app.screen != Screen::Customization) return; // Settings has a real page now (drawSettings)
-
-    const int    sw  = GetScreenWidth();
-    const double ppu = lo.pxPerUnit;
-    const int    pad = std::max(12, (int)std::lround(ppu * 0.25));
-    Vector2 mp = GetMousePosition();
-
-    // Small back button (top-left) — identical to the History/Replay header style.
-    int bb    = std::max(28, (int)std::lround(ppu * 0.6));
-    int backX = pad;
-    int backY = std::max(pad, (lo.gridY - bb) / 2);
-    Rectangle backRect{ (float)backX, (float)backY, (float)bb, (float)bb };
-    if (assets.back.id != 0) {
-        Rectangle src{ 0, 0, (float)assets.back.width, (float)assets.back.height };
-        DrawTexturePro(assets.back, src, backRect, { 0, 0 }, 0.0f, WHITE);
-    } else {
-        drawShadowText("<", backX, backY, (float)bb, 1.0f, WHITE, BLACK, 1, 1);
-    }
-    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(mp, backRect)) {
-        app.pressedBackSimple = true;
-    }
-    if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) {
-        if (app.pressedBackSimple && CheckCollisionPointRec(mp, backRect)) {
-            uiClick();
-            app.screen = Screen::MainMenu;
-        }
-        app.pressedBackSimple = false;
-    }
-
-    // Title centered in the top bar (matches History).
-    const char* title = "Customization";
-    int   tfs = std::max(22, std::min((int)std::lround(ppu * 0.5), 64));
-    float tsp = std::max(1.0f, (float)tfs * 0.06f);
-    Vector2 tsz = MeasureTextEx(GetFontDefault(), title, (float)tfs, tsp);
-    drawShadowText(title, (sw - (int)tsz.x) / 2, backY + (bb - tfs) / 2, (float)tfs, tsp, WHITE, BLACK, 2, 2);
-}
-
 // Shared confirm modal (dim overlay + panel + Cancel/OK), mirroring the New Game dialog. Draws an
 // arbitrary stack of centered text lines and returns the user's choice THIS frame. `pressedLatch`
 // (0 none/1 cancel/2 ok) and `consumeClick` (swallow the click that opened the modal) persist in App.
-enum class ModalResult { None, Cancel, Confirm };
-static ModalResult drawConfirmModal(const Layout& lo, const std::vector<std::string>& lines,
-                                    const char* cancelLabel, const char* okLabel,
-                                    int& pressedLatch, bool& consumeClick) {
+ModalResult drawConfirmModal(const Layout& lo, const std::vector<std::string>& lines,
+                             const char* cancelLabel, const char* okLabel,
+                             int& pressedLatch, bool& consumeClick, const RlPalette& P) {
     int sw = GetScreenWidth(), sh = GetScreenHeight();
-    DrawRectangle(0, 0, sw, sh, Color{ 0, 0, 0, 140 });
+    DrawRectangle(0, 0, sw, sh, P.scrim);
 
     int pad = std::max(12, (int)std::lround(lo.pxPerUnit * 0.35));
     int fsMsg = std::max(18, (int)std::lround(lo.pxPerUnit * 0.3));
@@ -440,12 +638,12 @@ static ModalResult drawConfirmModal(const Layout& lo, const std::vector<std::str
     int btnW = (dlgW - pad * 3) / 2;
     int dlgH = pad + textH + pad + btnH + pad;
     int dlgX = (sw - dlgW) / 2, dlgY = (sh - dlgH) / 2;
-    DrawRectangleRounded(Rectangle{ (float)dlgX, (float)dlgY, (float)dlgW, (float)dlgH }, 0.2f, 10, Color{ 46, 46, 46, 255 });
+    DrawRectangleRounded(Rectangle{ (float)dlgX, (float)dlgY, (float)dlgW, (float)dlgH }, 0.2f, 10, P.panel);
 
     int y = dlgY + pad;
     for (const auto& s : lines) {
         int w = (int)MeasureTextEx(GetFontDefault(), s.c_str(), (float)fsMsg, msgSpacing).x;
-        drawShadowText(s.c_str(), dlgX + (dlgW - w) / 2, y, (float)fsMsg, msgSpacing, WHITE, BLACK, 1, 1);
+        drawShadowText(s.c_str(), dlgX + (dlgW - w) / 2, y, (float)fsMsg, msgSpacing, P.text, P.shadow, 1, 1);
         y += lineH + lineGap;
     }
 
@@ -453,8 +651,8 @@ static ModalResult drawConfirmModal(const Layout& lo, const std::vector<std::str
     Rectangle rC{ (float)(dlgX + pad), (float)btnY, (float)btnW, (float)btnH };
     Rectangle rO{ (float)(dlgX + pad * 2 + btnW), (float)btnY, (float)btnW, (float)btnH };
     Vector2 mp = GetMousePosition();
-    drawRoundedButton(rC, cancelLabel, pressedOver(mp, rC) ? Color{ 80,80,80,255 } : Color{ 64,64,64,255 }, WHITE, 0.5f, 0.5f);
-    drawRoundedButton(rO, okLabel,     pressedOver(mp, rO) ? Color{ 80,80,80,255 } : Color{ 64,64,64,255 }, WHITE, 0.5f, 0.5f);
+    drawRoundedButton(rC, cancelLabel, pressedOver(mp, rC) ? P.btnPressed : P.btn, P.text, 0.5f, 0.5f);
+    drawRoundedButton(rO, okLabel,     pressedOver(mp, rO) ? P.btnPressed : P.btn, P.text, 0.5f, 0.5f);
 
     ModalResult res = ModalResult::None;
     if (consumeClick) {
@@ -488,12 +686,13 @@ static void reloadHistory(App& app, const Config& cfg) {
 
 void drawHistory(App& app, const Config& cfg, const Assets& assets, const Layout& lo) {
     if (app.screen != Screen::History) return;
+    const RlPalette P = toRl(app.pal);
 
     // Reload + resort + reset scroll on entry (the menu button sets historyNeedsReload). Never read
     // the file per frame.
     if (app.historyNeedsReload) {
         reloadHistory(app, cfg);
-        app.historyScroll = 0.0f;
+        app.historyScroll = Scroll{};
         app.historyNeedsReload = false;
     }
 
@@ -502,9 +701,9 @@ void drawHistory(App& app, const Config& cfg, const Assets& assets, const Layout
     const double ppu = lo.pxPerUnit;
     const int    pad = std::max(12, (int)std::lround(ppu * 0.25));
     const int    innerPad = std::max(8, (int)std::lround(ppu * 0.18));
-    const Color  triActive{ 230, 230, 230, 255 };
-    const Color  triDim{ 110, 110, 110, 255 };
-    const Color  lblDim{ 150, 150, 150, 255 };
+    const Color  triActive = P.textActive;
+    const Color  triDim = P.textMuted;
+    const Color  lblDim = P.textDim;
 
     Vector2 mp = GetMousePosition();
     const bool modalUp = app.confirmOpenReplay || app.confirmDeleteGame; // any modal swallows input
@@ -577,7 +776,7 @@ void drawHistory(App& app, const Config& cfg, const Assets& assets, const Layout
                 app.historySortDescending = true; // both columns default to descending when selected
             }
             sortHistory(app.historyEntries, app.historySortColumn, app.historySortDescending);
-            app.historyScroll = 0.0f;
+            app.historyScroll = Scroll{};
         }
         app.pressedHistoryHeader = -1;
     }
@@ -597,9 +796,9 @@ void drawHistory(App& app, const Config& cfg, const Assets& assets, const Layout
     auto drawHeaderChrome = [&]() {
         if (assets.back.id != 0) {
             Rectangle bsrc{ 0, 0, (float)assets.back.width, (float)assets.back.height };
-            DrawTexturePro(assets.back, bsrc, backRect, { 0, 0 }, 0.0f, WHITE);
+            DrawTexturePro(assets.back, bsrc, backRect, { 0, 0 }, 0.0f, P.icon);
         } else {
-            drawShadowText("<", backX, backY, (float)bb, 1.0f, WHITE, BLACK, 1, 1);
+            drawShadowText("<", backX, backY, (float)bb, 1.0f, P.text, P.shadow, 1, 1);
         }
         {
             const char* pageTitle = "History";
@@ -608,7 +807,7 @@ void drawHistory(App& app, const Config& cfg, const Assets& assets, const Layout
             Vector2 tsz = MeasureTextEx(GetFontDefault(), pageTitle, (float)tfs, tsp);
             int tx = (sw - (int)tsz.x) / 2;
             int ty = backY + (bb - tfs) / 2;
-            drawShadowText(pageTitle, tx, ty, (float)tfs, tsp, WHITE, BLACK, 2, 2);
+            drawShadowText(pageTitle, tx, ty, (float)tfs, tsp, P.text, P.shadow, 2, 2);
         }
         {
             const char* bestLbl = TextFormat("Best: %d", app.historyBest);
@@ -617,12 +816,12 @@ void drawHistory(App& app, const Config& cfg, const Assets& assets, const Layout
             Vector2 bsz = MeasureTextEx(GetFontDefault(), bestLbl, (float)bfs, bsp);
             int bx = sw - pad - (int)bsz.x;
             int by = backY + (bb - bfs) / 2;
-            drawShadowText(bestLbl, bx, by, (float)bfs, bsp, WHITE, BLACK, 1, 1);
+            drawShadowText(bestLbl, bx, by, (float)bfs, bsp, P.text, P.shadow, 1, 1);
         }
         bool a0 = (app.historySortColumn == 0);
         bool a1 = (app.historySortColumn == 1);
         drawShadowText("Game", listX + innerPad, hy, (float)headFS, headSpacing,
-                       a0 ? WHITE : lblDim, BLACK, 1, 1);
+                       a0 ? P.text : lblDim, P.shadow, 1, 1);
         Vector2 l0 = MeasureTextEx(GetFontDefault(), "Game", (float)headFS, headSpacing);
         drawSortTri((float)(listX + innerPad) + l0.x + triS + 6.0f, triCy, triS,
                     a0 ? app.historySortDescending : true, a0 ? triActive : triDim);
@@ -631,11 +830,11 @@ void drawHistory(App& app, const Config& cfg, const Assets& assets, const Layout
             Vector2 l1 = MeasureTextEx(GetFontDefault(), hdr, (float)headFS, headSpacing);
             float tri1cx = (float)scoreRight - triS;
             int   lbl1x = (int)(tri1cx - triS - 6.0f - l1.x);
-            drawShadowText(hdr, lbl1x, hy, (float)headFS, headSpacing, a1 ? WHITE : lblDim, BLACK, 1, 1);
+            drawShadowText(hdr, lbl1x, hy, (float)headFS, headSpacing, a1 ? P.text : lblDim, P.shadow, 1, 1);
             drawSortTri(tri1cx, triCy, triS, a1 ? app.historySortDescending : true,
                         a1 ? triActive : triDim);
         }
-        DrawRectangle(listX, listTop - 3, listW, 2, Color{ 70, 70, 70, 255 }); // separator under header
+        DrawRectangle(listX, listTop - 3, listW, 2, P.rule); // separator under header
     };
 
     int   n = (int)app.historyEntries.size();
@@ -646,22 +845,21 @@ void drawHistory(App& app, const Config& cfg, const Assets& assets, const Layout
     if (!modalUp) {
         // Wheel scroll
         float wheel = GetMouseWheelMove();
-        if (wheel != 0.0f) app.historyScroll -= wheel * (float)rowH * 3.0f;
+        if (wheel != 0.0f) scrollWheel(app.historyScroll, wheel * (float)rowH * 3.0f, maxScroll);
 
         // A press in the list starts a drag; if it barely moves before release it counts as a row
         // click and opens that game's replay (touch-style: drag = scroll, tap = open).
         if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(mp, listRect)) {
-            app.historyDragging = true;
-            app.historyDragAnchorMouseY = mp.y;
-            app.historyDragAnchorScroll = app.historyScroll;
+            scrollPress(app.historyScroll, mp.y);
         }
-        if (app.historyDragging) {
-            if (IsMouseButtonDown(MOUSE_BUTTON_LEFT))
-                app.historyScroll = app.historyDragAnchorScroll - (mp.y - app.historyDragAnchorMouseY);
+        if (app.historyScroll.dragging) {
+            if (IsMouseButtonDown(MOUSE_BUTTON_LEFT)) {
+                scrollDrag(app.historyScroll, mp.y, maxScroll, (float)listH);
+            }
             if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) {
-                if (std::fabs(mp.y - app.historyDragAnchorMouseY) < 6.0f &&
+                if (scrollWasTap(app.historyScroll, mp.y) &&
                     CheckCollisionPointRec(mp, listRect) && n > 0) {
-                    int row = (int)std::floor(((float)mp.y - (float)listTop + app.historyScroll) / (float)rowH);
+                    int row = (int)std::floor(((float)mp.y - (float)listTop + app.historyScroll.offset) / (float)rowH);
                     if (row >= 0 && row < n) {
                         uiClick(); // any row tap commits one of the four actions below
                         if (mp.x >= (float)favX && mp.x < (float)(favX + actBtn)) {
@@ -697,11 +895,11 @@ void drawHistory(App& app, const Config& cfg, const Assets& assets, const Layout
                         }
                     }
                 }
-                app.historyDragging = false;
+                scrollRelease(app.historyScroll);
             }
         }
     }
-    app.historyScroll = std::clamp(app.historyScroll, 0.0f, maxScroll);
+    scrollUpdate(app.historyScroll, maxScroll, (float)listH);
 
     std::time_t nowT = std::time(nullptr); // anchor for the relative date shown in the Game column
     if (n == 0) {
@@ -711,27 +909,27 @@ void drawHistory(App& app, const Config& cfg, const Assets& assets, const Layout
         Vector2 esz = MeasureTextEx(GetFontDefault(), empt, (float)efs, esp);
         int ex = (sw - (int)esz.x) / 2;
         int ey = listTop + (listH - (int)esz.y) / 2;
-        drawShadowText(empt, ex, ey, (float)efs, esp, lblDim, BLACK, 1, 1);
+        drawShadowText(empt, ex, ey, (float)efs, esp, lblDim, P.shadow, 1, 1);
     } else {
         for (int i = 0; i < n; ++i) {
-            float ry = (float)listTop - app.historyScroll + (float)i * (float)rowH;
+            float ry = (float)listTop - app.historyScroll.offset + (float)i * (float)rowH;
             if (ry + rowH < (float)listTop || ry > (float)(listTop + listH)) continue; // cull off-screen
             const HistoryEntry& e = app.historyEntries[(size_t)i];
-            if (i % 2 == 1) DrawRectangle(listX, (int)ry, listW, rowH, Color{ 40, 40, 40, 255 });
+            if (i % 2 == 1) DrawRectangle(listX, (int)ry, listW, rowH, P.stripe);
             int ty = (int)ry + (rowH - rowFS) / 2;
             std::string when = formatHistoryTimestamp(e.endedAt, nowT);
             const char* left = TextFormat("#%ld - %s", e.id, when.c_str());
-            drawShadowText(left, listX + innerPad, ty, (float)rowFS, rowSpacing, WHITE, BLACK, 1, 1);
+            drawShadowText(left, listX + innerPad, ty, (float)rowFS, rowSpacing, P.text, P.shadow, 1, 1);
             // Score, right-aligned just left of the action buttons.
             const char* right = TextFormat("%d", e.finalScore);
             Vector2 rsz = MeasureTextEx(GetFontDefault(), right, (float)rowFS, rowSpacing);
-            drawShadowText(right, scoreRight - (int)rsz.x, ty, (float)rowFS, rowSpacing, WHITE, BLACK, 1, 1);
+            drawShadowText(right, scoreRight - (int)rsz.x, ty, (float)rowFS, rowSpacing, P.text, P.shadow, 1, 1);
             // Action buttons. No hover states (touch game): the favorite icon only reflects whether
-            // the game is pinned; the delete icon is a constant colour.
+            // the game is pinned; the delete icon is a constant color.
             int byB = (int)ry + (rowH - actBtn) / 2;
-            Color favTint = e.favorite ? Color{ 255, 200, 60, 255 } : Color{ 110, 110, 110, 255 };
-            Color expTint = Color{ 170, 190, 210, 255 }; // subtle cool grey, distinct from fav gold / del grey
-            Color delTint = Color{ 190, 190, 190, 255 };
+            Color favTint = e.favorite ? P.iconAccent : P.iconMuted;
+            Color expTint = P.iconExport; // cool gray-blue, distinct from fav gold / del gray
+            Color delTint = P.iconSecondary;
             if (assets.favorite.id != 0) {
                 Rectangle fs{ 0, 0, (float)assets.favorite.width, (float)assets.favorite.height };
                 DrawTexturePro(assets.favorite, fs, Rectangle{ (float)favX, (float)byB, (float)actBtn, (float)actBtn }, { 0, 0 }, 0.0f, favTint);
@@ -748,8 +946,8 @@ void drawHistory(App& app, const Config& cfg, const Assets& assets, const Layout
     }
     // Clip the list by over-drawing the background outside it (Android-safe; see drawHeaderChrome),
     // then lay the header chrome over the top so the first row can't bleed up under it.
-    DrawRectangle(0, listTop + listH, sw, sh - (listTop + listH), BACKGROUND_COLOR_1);
-    DrawRectangle(0, 0, sw, listTop, BACKGROUND_COLOR_1);
+    DrawRectangle(0, listTop + listH, sw, sh - (listTop + listH), P.bg);
+    DrawRectangle(0, 0, sw, listTop, P.bg);
     drawHeaderChrome();
 
     // Transient status toast (e.g. the export-saved path) near the bottom of the list. This is the
@@ -767,8 +965,8 @@ void drawHistory(App& app, const Config& cfg, const Assets& assets, const Layout
         int boxX = std::max(pad, (sw - boxW) / 2);
         int boxY = listTop + listH - boxH - std::max(8, (int)std::lround(ppu * 0.25));
         DrawRectangleRounded(Rectangle{ (float)boxX, (float)boxY, (float)boxW, (float)boxH },
-                             0.4f, 8, Color{ 20, 20, 20, 220 });
-        drawShadowText(msg, boxX + padX, boxY + padY, (float)tfs, tsp, WHITE, BLACK, 1, 1);
+                             0.4f, 8, P.toast);
+        drawShadowText(msg, boxX + padX, boxY + padY, (float)tfs, tsp, P.text, P.shadow, 1, 1);
     }
 
     // Open-replay confirmation (raised by a row click). Drawn last so it overlays the list.
@@ -779,7 +977,7 @@ void drawHistory(App& app, const Config& cfg, const Assets& assets, const Layout
             std::string("Ended: ") + formatHistoryTimestampFull(app.pendingReplayEndedAt)
         };
         ModalResult res = drawConfirmModal(lo, lines, "Cancel", "Open",
-                                           app.pressedConfirmButton, app.confirmOpenConsumeClick);
+                                           app.pressedConfirmButton, app.confirmOpenConsumeClick, P);
         if (res == ModalResult::Confirm) openReplay(app, cfg, app.pendingReplayLineIndex, app.pendingReplayId);
         else if (res == ModalResult::Cancel) app.confirmOpenReplay = false;
     }
@@ -791,7 +989,7 @@ void drawHistory(App& app, const Config& cfg, const Assets& assets, const Layout
             "This cannot be undone."
         };
         ModalResult res = drawConfirmModal(lo, lines, "Cancel", "Delete",
-                                           app.pressedConfirmButton, app.confirmDeleteConsumeClick);
+                                           app.pressedConfirmButton, app.confirmDeleteConsumeClick, P);
         if (res == ModalResult::Confirm) {
             deleteGame(cfg.historyPath.c_str(), cfg.favoritesPath.c_str(), app.pendingDeleteLineIndex, app.pendingDeleteId);
             app.confirmDeleteGame = false;
@@ -805,6 +1003,7 @@ void drawHistory(App& app, const Config& cfg, const Assets& assets, const Layout
 void drawReplay(App& app, const Config& cfg, const Assets& assets, const Layout& lo) {
     if (app.screen != Screen::Replay) return;
     (void)cfg;
+    const RlPalette P = toRl(app.pal);
 
     const int    sw  = GetScreenWidth();
     const int    sh  = GetScreenHeight();
@@ -824,16 +1023,16 @@ void drawReplay(App& app, const Config& cfg, const Assets& assets, const Layout&
     Rectangle backRect{ (float)backX, (float)backY, (float)bb, (float)bb };
     if (assets.back.id != 0) {
         Rectangle src{ 0, 0, (float)assets.back.width, (float)assets.back.height };
-        DrawTexturePro(assets.back, src, backRect, { 0, 0 }, 0.0f, WHITE);
+        DrawTexturePro(assets.back, src, backRect, { 0, 0 }, 0.0f, P.icon);
     } else {
-        drawShadowText("<", backX, backY, (float)bb, 1.0f, WHITE, BLACK, 1, 1);
+        drawShadowText("<", backX, backY, (float)bb, 1.0f, P.text, P.shadow, 1, 1);
     }
     {
         const char* t = TextFormat("Game #%ld", app.replayId);
         int   tfs = std::max(20, std::min((int)std::lround(ppu * 0.45), 56));
         float tsp = std::max(1.0f, (float)tfs * 0.06f);
         Vector2 tsz = MeasureTextEx(GetFontDefault(), t, (float)tfs, tsp);
-        drawShadowText(t, (sw - (int)tsz.x) / 2, backY + (bb - tfs) / 2, (float)tfs, tsp, WHITE, BLACK, 2, 2);
+        drawShadowText(t, (sw - (int)tsz.x) / 2, backY + (bb - tfs) / 2, (float)tfs, tsp, P.text, P.shadow, 2, 2);
     }
     if (!modalUp) {
         if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(mp, backRect))
@@ -865,24 +1064,24 @@ void drawReplay(App& app, const Config& cfg, const Assets& assets, const Layout&
         int   lfs = std::max(18, std::min((int)std::lround(ppu * 0.42), 56));
         float lsp = std::max(1.0f, (float)lfs * 0.06f);
         Vector2 lsz = MeasureTextEx(GetFontDefault(), lbl, (float)lfs, lsp);
-        drawShadowText(lbl, (sw - (int)lsz.x) / 2, labelCY - (int)lsz.y / 2, (float)lfs, lsp, WHITE, BLACK, 2, 2);
+        drawShadowText(lbl, (sw - (int)lsz.x) / 2, labelCY - (int)lsz.y / 2, (float)lfs, lsp, P.text, P.shadow, 2, 2);
     }
 
     // Track + handle
     int trackThk = std::max(3, (int)std::lround(ppu * 0.04));
-    DrawRectangle(trackX, sliderCY - trackThk / 2, trackW, trackThk, Color{ 90, 90, 90, 255 });
+    DrawRectangle(trackX, sliderCY - trackThk / 2, trackW, trackThk, P.track);
     float frac = (n > 1) ? (float)cur / (float)(n - 1) : 0.0f;
     int handleX = trackX + (int)std::lround(frac * trackW);
     int handleR = std::max(8, (int)std::lround(ppu * 0.16));
-    DrawCircle(handleX, sliderCY, (float)handleR, WHITE);
-    DrawCircle(handleX, sliderCY, (float)handleR * 0.55f, Color{ 64, 64, 64, 255 });
+    DrawCircle(handleX, sliderCY, (float)handleR, P.text);
+    DrawCircle(handleX, sliderCY, (float)handleR * 0.55f, P.btn);
 
     // Arrow buttons (apex-left / apex-right triangles), dimmed at the ends
     Rectangle laRect{ (float)pad, (float)(sliderCY - arrowW / 2), (float)arrowW, (float)arrowW };
     Rectangle raRect{ (float)(sw - pad - arrowW), (float)(sliderCY - arrowW / 2), (float)arrowW, (float)arrowW };
     bool laOn = (cur > 0), raOn = (cur < n - 1);
-    Color laCol = laOn ? (pressedOver(mp, laRect) ? Color{ 230,230,230,255 } : WHITE) : Color{ 90,90,90,255 };
-    Color raCol = raOn ? (pressedOver(mp, raRect) ? Color{ 230,230,230,255 } : WHITE) : Color{ 90,90,90,255 };
+    Color laCol = laOn ? (pressedOver(mp, laRect) ? P.textActive : P.text) : P.track;
+    Color raCol = raOn ? (pressedOver(mp, raRect) ? P.textActive : P.text) : P.track;
     {
         float acy = (float)sliderCY, as = arrowW * 0.28f;
         float lx = laRect.x + arrowW * 0.5f;
@@ -926,7 +1125,7 @@ void drawReplay(App& app, const Config& cfg, const Assets& assets, const Layout&
     // --- Exit confirmation -> back to History ---
     if (app.confirmExitReplay) {
         ModalResult res = drawConfirmModal(lo, { "Exit replay?", "Return to history." }, "Cancel", "Exit",
-                                           app.pressedConfirmButton, app.confirmExitConsumeClick);
+                                           app.pressedConfirmButton, app.confirmExitConsumeClick, P);
         if (res == ModalResult::Confirm) exitReplay(app);
         else if (res == ModalResult::Cancel) app.confirmExitReplay = false;
     }
@@ -934,6 +1133,7 @@ void drawReplay(App& app, const Config& cfg, const Assets& assets, const Layout&
 
 void drawDebug(App& app, const Config& cfg, const Assets& assets, const Layout& lo) {
     if (app.screen != Screen::Debug) return;
+    const RlPalette P = toRl(app.pal);
 
     const int    sw  = GetScreenWidth();
     const int    sh  = GetScreenHeight();
@@ -952,16 +1152,16 @@ void drawDebug(App& app, const Config& cfg, const Assets& assets, const Layout& 
     Rectangle backRect{ (float)backX, (float)backY, (float)bb, (float)bb };
     if (assets.back.id != 0) {
         Rectangle src{ 0, 0, (float)assets.back.width, (float)assets.back.height };
-        DrawTexturePro(assets.back, src, backRect, { 0, 0 }, 0.0f, WHITE);
+        DrawTexturePro(assets.back, src, backRect, { 0, 0 }, 0.0f, P.icon);
     } else {
-        drawShadowText("<", backX, backY, (float)bb, 1.0f, WHITE, BLACK, 1, 1);
+        drawShadowText("<", backX, backY, (float)bb, 1.0f, P.text, P.shadow, 1, 1);
     }
     {
         const char* t = "Debug";
         int   tfs = std::max(20, std::min((int)std::lround(ppu * 0.45), 56));
         float tsp = std::max(1.0f, (float)tfs * 0.06f);
         Vector2 tsz = MeasureTextEx(GetFontDefault(), t, (float)tfs, tsp);
-        drawShadowText(t, (sw - (int)tsz.x) / 2, backY + (bb - tfs) / 2, (float)tfs, tsp, WHITE, BLACK, 2, 2);
+        drawShadowText(t, (sw - (int)tsz.x) / 2, backY + (bb - tfs) / 2, (float)tfs, tsp, P.text, P.shadow, 2, 2);
     }
     if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(mp, backRect))
         app.pressedDebugBack = true;
@@ -976,12 +1176,12 @@ void drawDebug(App& app, const Config& cfg, const Assets& assets, const Layout& 
         int   efs = std::max(16, std::min((int)std::lround(ppu * 0.34), 40));
         float esp = std::max(1.0f, (float)efs * 0.06f);
         Vector2 esz = MeasureTextEx(GetFontDefault(), msg, (float)efs, esp);
-        drawShadowText(msg, (sw - (int)esz.x) / 2, sh / 2 - efs, (float)efs, esp, Color{ 240, 120, 120, 255 }, BLACK, 1, 1);
+        drawShadowText(msg, (sw - (int)esz.x) / 2, sh / 2 - efs, (float)efs, esp, P.danger, P.shadow, 1, 1);
         const char* hint = "Point Config::debugSourcePath at an exported game (e.g. exports/not_enough_balls_game_<id>.json).";
         int   hfs = std::max(12, std::min((int)std::lround(ppu * 0.22), 26));
         float hsp = std::max(1.0f, (float)hfs * 0.06f);
         Vector2 hsz = MeasureTextEx(GetFontDefault(), hint, (float)hfs, hsp);
-        drawShadowText(hint, (sw - (int)hsz.x) / 2, sh / 2 + efs / 2, (float)hfs, hsp, Color{ 180, 180, 180, 255 }, BLACK, 1, 1);
+        drawShadowText(hint, (sw - (int)hsz.x) / 2, sh / 2 + efs / 2, (float)hfs, hsp, P.textHint, P.shadow, 1, 1);
         return;
     }
 
@@ -1006,9 +1206,9 @@ void drawDebug(App& app, const Config& cfg, const Assets& assets, const Layout& 
         float wmax = 0.0f;
         for (auto* s : lines) { Vector2 z = MeasureTextEx(GetFontDefault(), s->c_str(), (float)dfs, dsp); if (z.x > wmax) wmax = z.x; }
         int dataY = backY + bb + std::max(4, (int)std::lround(ppu * 0.08));
-        DrawRectangle(pad - 4, dataY - 4, (int)wmax + 12, 3 * (dfs + 4) + 6, Color{ 18, 18, 18, 160 });
+        DrawRectangle(pad - 4, dataY - 4, (int)wmax + 12, 3 * (dfs + 4) + 6, P.backdrop);
         int yy = dataY;
-        for (auto* s : lines) { drawShadowText(s->c_str(), pad, yy, (float)dfs, dsp, Color{ 215, 215, 215, 255 }, BLACK, 1, 1); yy += dfs + 4; }
+        for (auto* s : lines) { drawShadowText(s->c_str(), pad, yy, (float)dfs, dsp, P.textReadout, P.shadow, 1, 1); yy += dfs + 4; }
     }
 
     // --- Bottom region: play/pause (top) + round label + round slider with prev/next arrows ---
@@ -1027,11 +1227,12 @@ void drawDebug(App& app, const Config& cfg, const Assets& assets, const Layout& 
     Rectangle playRect{ (float)((sw - playSz) / 2), (float)(playCY - playSz / 2), (float)playSz, (float)playSz };
     {
         Texture2D icon = app.debugPlaying ? assets.pause : assets.play;
-        Color tint = !hasShot ? Color{ 90,90,90,255 }
-                              : (pressedOver(mp, playRect) ? Color{ 230,230,230,255 } : WHITE);
+        const bool playPressed = pressedOver(mp, playRect);
+        Color tint     = !hasShot ? P.track        : (playPressed ? P.textActive  : P.text); // bar/triangle fallbacks
+        Color tintIcon = !hasShot ? P.iconDisabled : (playPressed ? P.iconPressed : P.icon); // whitened PNG
         if (icon.id != 0) {
             Rectangle src{ 0,0,(float)icon.width,(float)icon.height };
-            DrawTexturePro(icon, src, playRect, { 0,0 }, 0.0f, tint);
+            DrawTexturePro(icon, src, playRect, { 0,0 }, 0.0f, tintIcon);
         } else if (app.debugPlaying) { // pause fallback: two bars
             float bw = playSz * 0.16f, gap = playSz * 0.12f, h = playSz * 0.5f;
             float cy = playRect.y + (playSz - h) * 0.5f, cx = playRect.x + playSz * 0.5f;
@@ -1049,36 +1250,38 @@ void drawDebug(App& app, const Config& cfg, const Assets& assets, const Layout& 
         int   lfs = std::max(16, std::min((int)std::lround(ppu * 0.34), 44));
         float lsp = std::max(1.0f, (float)lfs * 0.06f);
         Vector2 lsz = MeasureTextEx(GetFontDefault(), lbl, (float)lfs, lsp);
-        drawShadowText(lbl, (sw - (int)lsz.x) / 2, labelCY - (int)lsz.y / 2, (float)lfs, lsp, WHITE, BLACK, 2, 2);
+        drawShadowText(lbl, (sw - (int)lsz.x) / 2, labelCY - (int)lsz.y / 2, (float)lfs, lsp, P.text, P.shadow, 2, 2);
     }
 
     // Track + handle
     int trackThk = std::max(3, (int)std::lround(ppu * 0.04));
-    DrawRectangle(trackX, sliderCY - trackThk / 2, trackW, trackThk, Color{ 90, 90, 90, 255 });
+    DrawRectangle(trackX, sliderCY - trackThk / 2, trackW, trackThk, P.track);
     float frac = (n > 1) ? (float)cur / (float)(n - 1) : 0.0f;
     int handleX = trackX + (int)std::lround(frac * trackW);
     int handleR = std::max(8, (int)std::lround(ppu * 0.16));
-    DrawCircle(handleX, sliderCY, (float)handleR, WHITE);
-    DrawCircle(handleX, sliderCY, (float)handleR * 0.55f, Color{ 64, 64, 64, 255 });
+    DrawCircle(handleX, sliderCY, (float)handleR, P.text);
+    DrawCircle(handleX, sliderCY, (float)handleR * 0.55f, P.btn);
 
     // Prev/next-round arrows: reverse.png (left) / forward.png (right), triangle fallback if absent.
     Rectangle laRect{ (float)pad, (float)(sliderCY - arrowW / 2), (float)arrowW, (float)arrowW };
     Rectangle raRect{ (float)(sw - pad - arrowW), (float)(sliderCY - arrowW / 2), (float)arrowW, (float)arrowW };
     bool laOn = (cur > 0), raOn = (cur < n - 1);
-    Color laCol = laOn ? (pressedOver(mp, laRect) ? Color{ 230,230,230,255 } : WHITE) : Color{ 90,90,90,255 };
-    Color raCol = raOn ? (pressedOver(mp, raRect) ? Color{ 230,230,230,255 } : WHITE) : Color{ 90,90,90,255 };
+    Color laCol = laOn ? (pressedOver(mp, laRect) ? P.textActive : P.text) : P.track;            // triangle fallback
+    Color raCol = raOn ? (pressedOver(mp, raRect) ? P.textActive : P.text) : P.track;
+    Color laColIcon = laOn ? (pressedOver(mp, laRect) ? P.iconPressed : P.icon) : P.iconDisabled; // whitened PNG
+    Color raColIcon = raOn ? (pressedOver(mp, raRect) ? P.iconPressed : P.icon) : P.iconDisabled;
     {
         float acy = (float)sliderCY, as = arrowW * 0.28f;
         if (assets.reverse.id != 0) {
             Rectangle src{ 0,0,(float)assets.reverse.width,(float)assets.reverse.height };
-            DrawTexturePro(assets.reverse, src, laRect, { 0,0 }, 0.0f, laCol);
+            DrawTexturePro(assets.reverse, src, laRect, { 0,0 }, 0.0f, laColIcon);
         } else {
             float lx = laRect.x + arrowW * 0.5f;
             DrawTriangle(Vector2{ lx - as, acy }, Vector2{ lx + as, acy + as }, Vector2{ lx + as, acy - as }, laCol);
         }
         if (assets.forward.id != 0) {
             Rectangle src{ 0,0,(float)assets.forward.width,(float)assets.forward.height };
-            DrawTexturePro(assets.forward, src, raRect, { 0,0 }, 0.0f, raCol);
+            DrawTexturePro(assets.forward, src, raRect, { 0,0 }, 0.0f, raColIcon);
         } else {
             float rx = raRect.x + arrowW * 0.5f;
             DrawTriangle(Vector2{ rx + as, acy }, Vector2{ rx - as, acy - as }, Vector2{ rx - as, acy + as }, raCol);
@@ -1236,11 +1439,11 @@ static std::vector<SettingsRowDef> buildSettingsRows(Config& cfg) {
 
 void drawSettings(App& app, Config& cfg, const Assets& assets, const Layout& lo) {
     if (app.screen != Screen::Settings) return;
+    const RlPalette P = toRl(app.pal);
 
     // Entry reset (the main-menu Settings button sets the flag).
     if (app.settingsScrollReset) {
-        app.settingsScroll = 0.0f;
-        app.settingsDragging = false;
+        app.settingsScroll = Scroll{};
         app.settingsActiveSlider = -1;
         app.pressedSettingsBack = false;
         app.settingsToastMsg.clear();
@@ -1252,8 +1455,8 @@ void drawSettings(App& app, Config& cfg, const Assets& assets, const Layout& lo)
     const double ppu = lo.pxPerUnit;
     const int    pad = std::max(12, (int)std::lround(ppu * 0.25));
     const int    innerPad = std::max(8, (int)std::lround(ppu * 0.18));
-    const Color  lblDim{ 150, 150, 150, 255 };
-    const Color  accent{ 255, 200, 60, 255 }; // the History favorite gold, here the "non-default" marker
+    const Color  lblDim = P.textDim;
+    const Color  accent = P.accent; // the History favorite gold, here the "non-default" marker
     Vector2 mp = GetMousePosition();
     const bool modalUp = app.confirmClearHistory || app.confirmExportAll || app.confirmResetSettings;
 
@@ -1271,7 +1474,7 @@ void drawSettings(App& app, Config& cfg, const Assets& assets, const Layout& lo)
         if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) {
             if (app.pressedSettingsBack && CheckCollisionPointRec(mp, backRect)) {
                 uiClick();
-                app.settingsDragging = false;   // press-latch hygiene on the screen switch
+                app.settingsScroll.dragging = false; // press-latch hygiene on the screen switch
                 app.settingsActiveSlider = -1;
                 app.screen = Screen::MainMenu;
             }
@@ -1306,9 +1509,9 @@ void drawSettings(App& app, Config& cfg, const Assets& assets, const Layout& lo)
     float contentH = (float)rowY[(size_t)n];
     float maxScroll = std::max(0.0f, contentH - (float)listH);
     Rectangle listRect{ (float)listX, (float)listTop, (float)listW, (float)listH };
-    auto rowTopY = [&](int i) -> float { return (float)listTop - app.settingsScroll + (float)rowY[(size_t)i]; };
+    auto rowTopY = [&](int i) -> float { return (float)listTop - app.settingsScroll.offset + (float)rowY[(size_t)i]; };
     auto rowAt = [&](float my) -> int {
-        float rel = my - (float)listTop + app.settingsScroll;
+        float rel = my - (float)listTop + app.settingsScroll.offset;
         if (rel < 0.0f || rel >= contentH) return -1;
         for (int i = 0; i < n; ++i) if (rel < (float)rowY[(size_t)i + 1]) return i;
         return -1;
@@ -1383,7 +1586,7 @@ void drawSettings(App& app, Config& cfg, const Assets& assets, const Layout& lo)
     // --- Input (all gated while a modal is up) ---
     if (!modalUp) {
         float wheel = GetMouseWheelMove();
-        if (wheel != 0.0f) app.settingsScroll -= wheel * (float)hPlain * 3.0f;
+        if (wheel != 0.0f) scrollWheel(app.settingsScroll, wheel * (float)hPlain * 3.0f, maxScroll);
 
         // A press on a Number row's slider track captures the slider (horizontal drag); a press
         // anywhere else in the list starts a touch-style scroll drag whose near-stationary release
@@ -1399,9 +1602,7 @@ void drawSettings(App& app, Config& cfg, const Assets& assets, const Layout& lo)
                 }
             }
             if (!captured) {
-                app.settingsDragging = true;
-                app.settingsDragAnchorMouseY = mp.y;
-                app.settingsDragAnchorScroll = app.settingsScroll;
+                scrollPress(app.settingsScroll, mp.y);
             }
         }
         if (app.settingsActiveSlider >= 0 && app.settingsActiveSlider < n &&
@@ -1421,11 +1622,12 @@ void drawSettings(App& app, Config& cfg, const Assets& assets, const Layout& lo)
         } else {
             app.settingsActiveSlider = -1;
         }
-        if (app.settingsDragging) {
-            if (IsMouseButtonDown(MOUSE_BUTTON_LEFT))
-                app.settingsScroll = app.settingsDragAnchorScroll - (mp.y - app.settingsDragAnchorMouseY);
+        if (app.settingsScroll.dragging) {
+            if (IsMouseButtonDown(MOUSE_BUTTON_LEFT)) {
+                scrollDrag(app.settingsScroll, mp.y, maxScroll, (float)listH);
+            }
             if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) {
-                if (std::fabs(mp.y - app.settingsDragAnchorMouseY) < 6.0f && CheckCollisionPointRec(mp, listRect)) {
+                if (scrollWasTap(app.settingsScroll, mp.y) && CheckCollisionPointRec(mp, listRect)) {
                     int r = rowAt(mp.y);
                     if (r >= 0) {
                         const SettingsRowDef& d = rows[(size_t)r];
@@ -1459,11 +1661,11 @@ void drawSettings(App& app, Config& cfg, const Assets& assets, const Layout& lo)
                         }
                     }
                 }
-                app.settingsDragging = false;
+                scrollRelease(app.settingsScroll);
             }
         }
     }
-    app.settingsScroll = std::clamp(app.settingsScroll, 0.0f, maxScroll);
+    scrollUpdate(app.settingsScroll, maxScroll, (float)listH);
 
     // --- Rows ---
     for (int i = 0; i < n; ++i) {
@@ -1476,69 +1678,69 @@ void drawSettings(App& app, Config& cfg, const Assets& assets, const Layout& lo)
         case SRowKind::Header: {
             int hfs = std::max(13, (int)std::lround(rowFS * 0.8));
             drawShadowText(d.label, listX + innerPad, (int)ry + rh - hfs - 6, (float)hfs,
-                           std::max(1.0f, (float)hfs * 0.1f), Color{ 190, 190, 190, 255 }, BLACK, 1, 1);
-            DrawRectangle(listX, (int)ry + rh - 2, listW, 2, Color{ 70, 70, 70, 255 });
+                           std::max(1.0f, (float)hfs * 0.1f), P.textSecondary, P.shadow, 1, 1);
+            DrawRectangle(listX, (int)ry + rh - 2, listW, 2, P.rule);
             break;
         }
         case SRowKind::Number: {
             NumRects g = numberRects(d, ry);
-            drawShadowText(d.label, listX + innerPad, g.line1Y, (float)rowFS, rowSpacing, WHITE, BLACK, 1, 1);
+            drawShadowText(d.label, listX + innerPad, g.line1Y, (float)rowFS, rowSpacing, P.text, P.shadow, 1, 1);
             double v = numGet(d);
             char vb[32];
             fmtSettingValue(vb, sizeof vb, d, v);
             Vector2 vsz = MeasureTextEx(GetFontDefault(), vb, (float)rowFS, rowSpacing);
-            drawShadowText(vb, listX + listW - innerPad - (int)vsz.x, g.line1Y, (float)rowFS, rowSpacing, WHITE, BLACK, 1, 1);
+            drawShadowText(vb, listX + listW - innerPad - (int)vsz.x, g.line1Y, (float)rowFS, rowSpacing, P.text, P.shadow, 1, 1);
             if (g.modified) {
                 char hb[48];
                 fmtSettingDefault(hb, sizeof hb, d);
                 float dotR = std::max(3.0f, (float)hintFS * 0.18f);
                 int hy = g.line1Y + (rowFS - hintFS) / 2 + 1;
-                drawShadowText(hb, (int)(g.reset.x + dotR * 4.0f), hy, (float)hintFS, hintSp, lblDim, BLACK, 1, 1);
+                drawShadowText(hb, (int)(g.reset.x + dotR * 4.0f), hy, (float)hintFS, hintSp, lblDim, P.shadow, 1, 1);
                 DrawCircle((int)(g.reset.x + dotR * 1.5f), g.line1Y + rowFS / 2, dotR, accent);
             }
             bool pressM = !modalUp && pressedOver(mp, g.minus);
             bool pressP = !modalUp && pressedOver(mp, g.plus);
-            drawRoundedButton(g.minus, "-", pressM ? Color{ 80, 80, 80, 255 } : Color{ 64, 64, 64, 255 }, WHITE, 0.35f, 0.6f);
-            drawRoundedButton(g.plus,  "+", pressP ? Color{ 80, 80, 80, 255 } : Color{ 64, 64, 64, 255 }, WHITE, 0.35f, 0.6f);
-            DrawRectangle((int)g.track.x, (int)g.track.y, (int)g.track.width, (int)g.track.height, Color{ 90, 90, 90, 255 });
+            drawRoundedButton(g.minus, "-", pressM ? P.btnPressed : P.btn, P.text, 0.35f, 0.6f);
+            drawRoundedButton(g.plus,  "+", pressP ? P.btnPressed : P.btn, P.text, 0.35f, 0.6f);
+            DrawRectangle((int)g.track.x, (int)g.track.y, (int)g.track.width, (int)g.track.height, P.track);
             double frac = (d.range.max > d.range.min) ? (v - d.range.min) / (d.range.max - d.range.min) : 0.0;
             int hx2 = (int)g.track.x + (int)std::lround(frac * g.track.width);
-            DrawRectangle((int)g.track.x, (int)g.track.y, hx2 - (int)g.track.x, (int)g.track.height, Color{ 150, 150, 150, 255 });
+            DrawRectangle((int)g.track.x, (int)g.track.y, hx2 - (int)g.track.x, (int)g.track.height, P.fill);
             int cy2 = (int)(g.track.y + g.track.height * 0.5f);
             int hr = std::max(7, (int)std::lround(ppu * 0.13));
-            DrawCircle(hx2, cy2, (float)hr, WHITE);
-            DrawCircle(hx2, cy2, (float)hr * 0.55f, Color{ 64, 64, 64, 255 });
+            DrawCircle(hx2, cy2, (float)hr, P.text);
+            DrawCircle(hx2, cy2, (float)hr * 0.55f, P.btn);
             break;
         }
         case SRowKind::Toggle: {
-            drawShadowText(d.label, listX + innerPad, tyC, (float)rowFS, rowSpacing, WHITE, BLACK, 1, 1);
+            drawShadowText(d.label, listX + innerPad, tyC, (float)rowFS, rowSpacing, P.text, P.shadow, 1, 1);
             Rectangle pr = rightCtlRect(d, ry);
             bool on = *d.bv;
-            DrawRectangleRounded(pr, 1.0f, 8, on ? Color{ 150, 118, 40, 255 } : Color{ 60, 60, 60, 255 });
+            DrawRectangleRounded(pr, 1.0f, 8, on ? P.toggleOn : P.toggleOff);
             float kr = pr.height * 0.5f - 3.0f;
             float kx = on ? (pr.x + pr.width - kr - 4.0f) : (pr.x + kr + 4.0f);
-            DrawCircle((int)kx, (int)(pr.y + pr.height * 0.5f), kr, WHITE);
+            DrawCircle((int)kx, (int)(pr.y + pr.height * 0.5f), kr, P.text);
             if (*d.bv != d.defBool)
                 DrawCircle((int)pr.x - 12, (int)(pr.y + pr.height * 0.5f), std::max(3.0f, (float)hintFS * 0.18f), accent);
             break;
         }
         case SRowKind::Choice: {
-            drawShadowText(d.label, listX + innerPad, tyC, (float)rowFS, rowSpacing, WHITE, BLACK, 1, 1);
+            drawShadowText(d.label, listX + innerPad, tyC, (float)rowFS, rowSpacing, P.text, P.shadow, 1, 1);
             Rectangle pr = rightCtlRect(d, ry);
             char cb[16];
             if (*d.iv == 0) std::snprintf(cb, sizeof cb, "Uncapped");
             else            std::snprintf(cb, sizeof cb, "%d", *d.iv);
             bool pressed = !modalUp && pressedOver(mp, pr);
-            drawRoundedButton(pr, cb, pressed ? Color{ 80, 80, 80, 255 } : Color{ 64, 64, 64, 255 }, WHITE, 0.5f, 0.5f);
+            drawRoundedButton(pr, cb, pressed ? P.btnPressed : P.btn, P.text, 0.5f, 0.5f);
             if (*d.iv != (int)std::lround(d.defNum))
                 DrawCircle((int)pr.x - 12, (int)(pr.y + pr.height * 0.5f), std::max(3.0f, (float)hintFS * 0.18f), accent);
             break;
         }
         case SRowKind::Button: {
-            drawShadowText(d.label, listX + innerPad, tyC, (float)rowFS, rowSpacing, WHITE, BLACK, 1, 1);
+            drawShadowText(d.label, listX + innerPad, tyC, (float)rowFS, rowSpacing, P.text, P.shadow, 1, 1);
             Rectangle pr = rightCtlRect(d, ry);
             bool pressed = !modalUp && pressedOver(mp, pr);
-            drawRoundedButton(pr, d.btnLabel, pressed ? Color{ 80, 80, 80, 255 } : Color{ 64, 64, 64, 255 }, WHITE, 0.5f, 0.5f);
+            drawRoundedButton(pr, d.btnLabel, pressed ? P.btnPressed : P.btn, P.text, 0.5f, 0.5f);
             break;
         }
         case SRowKind::Readout: {
@@ -1553,7 +1755,7 @@ void drawSettings(App& app, Config& cfg, const Assets& assets, const Layout& lo)
                 std::snprintf(rb, sizeof rb, "Fast-forward now (score %d): x%.1f", s, proposed);
             else
                 std::snprintf(rb, sizeof rb, "Fast-forward at score %d: x%.1f", s, proposed);
-            drawShadowText(rb, listX + innerPad, (int)ry + (rh - hintFS) / 2, (float)hintFS, hintSp, lblDim, BLACK, 1, 1);
+            drawShadowText(rb, listX + innerPad, (int)ry + (rh - hintFS) / 2, (float)hintFS, hintSp, lblDim, P.shadow, 1, 1);
             break;
         }
         }
@@ -1561,22 +1763,22 @@ void drawSettings(App& app, Config& cfg, const Assets& assets, const Layout& lo)
 
     // Clip by over-drawing the background outside the list (Android-safe; see drawHistory's
     // scissor rationale), then the header chrome on top so the first row can't bleed up under it.
-    DrawRectangle(0, listTop + listH, sw, sh - (listTop + listH), BACKGROUND_COLOR_1);
-    DrawRectangle(0, 0, sw, listTop, BACKGROUND_COLOR_1);
+    DrawRectangle(0, listTop + listH, sw, sh - (listTop + listH), P.bg);
+    DrawRectangle(0, 0, sw, listTop, P.bg);
     if (assets.back.id != 0) {
         Rectangle src{ 0, 0, (float)assets.back.width, (float)assets.back.height };
-        DrawTexturePro(assets.back, src, backRect, { 0, 0 }, 0.0f, WHITE);
+        DrawTexturePro(assets.back, src, backRect, { 0, 0 }, 0.0f, P.icon);
     } else {
-        drawShadowText("<", backX, backY, (float)bb, 1.0f, WHITE, BLACK, 1, 1);
+        drawShadowText("<", backX, backY, (float)bb, 1.0f, P.text, P.shadow, 1, 1);
     }
     {
         const char* pageTitle = "Settings";
         int   tfs = std::max(22, std::min((int)std::lround(ppu * 0.5), 64));
         float tsp = std::max(1.0f, (float)tfs * 0.06f);
         Vector2 tsz = MeasureTextEx(GetFontDefault(), pageTitle, (float)tfs, tsp);
-        drawShadowText(pageTitle, (sw - (int)tsz.x) / 2, backY + (bb - tfs) / 2, (float)tfs, tsp, WHITE, BLACK, 2, 2);
+        drawShadowText(pageTitle, (sw - (int)tsz.x) / 2, backY + (bb - tfs) / 2, (float)tfs, tsp, P.text, P.shadow, 2, 2);
     }
-    DrawRectangle(listX, listTop - 3, listW, 2, Color{ 70, 70, 70, 255 });
+    DrawRectangle(listX, listTop - 3, listW, 2, P.rule);
 
     // Transient status toast (export-all / clear / reset feedback) — the History-toast idiom.
     if (!app.settingsToastMsg.empty() && GetTime() < app.settingsToastUntil) {
@@ -1591,14 +1793,14 @@ void drawSettings(App& app, Config& cfg, const Assets& assets, const Layout& lo)
         int boxX = std::max(pad, (sw - boxW) / 2);
         int boxY = listTop + listH - boxH - std::max(8, (int)std::lround(ppu * 0.25));
         DrawRectangleRounded(Rectangle{ (float)boxX, (float)boxY, (float)boxW, (float)boxH },
-                             0.4f, 8, Color{ 20, 20, 20, 220 });
-        drawShadowText(msg, boxX + padX, boxY + padY, (float)tfs, tsp, WHITE, BLACK, 1, 1);
+                             0.4f, 8, P.toast);
+        drawShadowText(msg, boxX + padX, boxY + padY, (float)tfs, tsp, P.text, P.shadow, 1, 1);
     }
 
     // --- Confirm modals (only one can be up; each raised by its own Data-row button) ---
     if (app.confirmExportAll) {
         ModalResult res = drawConfirmModal(lo, { "Export all games?", "Writes exports/not_enough_balls_game_<id>.json" },
-                                           "Cancel", "Export", app.pressedConfirmButton, app.confirmExportAllConsumeClick);
+                                           "Cancel", "Export", app.pressedConfirmButton, app.confirmExportAllConsumeClick, P);
         if (res == ModalResult::Confirm) {
             std::string msg;
             exportAllGameRecords(cfg.historyPath.c_str(), msg);
@@ -1612,7 +1814,7 @@ void drawSettings(App& app, Config& cfg, const Assets& assets, const Layout& lo)
     if (app.confirmClearHistory) {
         ModalResult res = drawConfirmModal(lo, { "Clear all history?", "Deletes every game and favorite.",
                                                 "Game numbering restarts at #1." },
-                                           "Cancel", "Clear", app.pressedConfirmButton, app.confirmClearConsumeClick);
+                                           "Cancel", "Clear", app.pressedConfirmButton, app.confirmClearConsumeClick, P);
         if (res == ModalResult::Confirm) {
             clearHistoryStore(cfg.historyPath.c_str(), cfg.favoritesPath.c_str(), cfg.gameCounterPath.c_str());
             app.historyEntries.clear();   // refresh the session caches; the live run is untouched
@@ -1627,10 +1829,11 @@ void drawSettings(App& app, Config& cfg, const Assets& assets, const Layout& lo)
     }
     if (app.confirmResetSettings) {
         ModalResult res = drawConfirmModal(lo, { "Reset all settings?", "Restores every default." },
-                                           "Cancel", "Reset", app.pressedConfirmButton, app.confirmResetConsumeClick);
+                                           "Cancel", "Reset", app.pressedConfirmButton, app.confirmResetConsumeClick, P);
         if (res == ModalResult::Confirm) {
             resetSettingsToDefaults(cfg);
             saveSettings(cfg);
+            loadActiveTheme(app, cfg); // the theme choice is a setting too: back to Default, live
             SetTargetFPS(cfg.targetFps);
             if (app.game) applyGameTuning(*app.game, cfg);
             sound::applyVolume(cfg);
@@ -1644,13 +1847,17 @@ void drawSettings(App& app, Config& cfg, const Assets& assets, const Layout& lo)
 }
 
 void drawOverlays(App& app, const Config& cfg, const Layout& lo) {
+    // These sit on top of EVERY screen, so they must use the palette the screen underneath was painted
+    // in -- the Theme Editor repaints the whole window in the in-edit palette, and the FPS readout kept
+    // the active theme's tint over it.
+    const RlPalette P = toRl(app.screen == Screen::ThemeEditor ? app.editPal : app.pal);
     // FPS overlay: every screen, dim, top-RIGHT corner (the top-left is taken by the header back
     // buttons / in-game hamburger).
     if (cfg.fpsOverlay) {
         const char* t = TextFormat("%d FPS", GetFPS());
         const float fs = 22.0f;
         Vector2 z = MeasureTextEx(GetFontDefault(), t, fs, 1.0f);
-        drawShadowText(t, GetScreenWidth() - (int)z.x - 8, 6, fs, 1.0f, Color{ 170, 170, 170, 220 }, BLACK, 1, 1);
+        drawShadowText(t, GetScreenWidth() - (int)z.x - 8, 6, fs, 1.0f, P.textFps, P.shadow, 1, 1);
     }
     // Engine stats overlay: in-game only, tucked between the score row and the top of the board —
     // the same top-bar anchor as the Debug page's data panel, so it overlays the top margin band
@@ -1677,9 +1884,9 @@ void drawOverlays(App& app, const Config& cfg, const Layout& lo) {
         int backY = std::max(pad, (lo.gridY - bb) / 2);       // the Debug data panel's anchor math
         int x = pad;
         int y = backY + bb + std::max(4, (int)std::lround(lo.pxPerUnit * 0.08));
-        DrawRectangle(x - 4, y - 4, (int)wmax + 12, 3 * lineH + 6, Color{ 18, 18, 18, 160 });
+        DrawRectangle(x - 4, y - 4, (int)wmax + 12, 3 * lineH + 6, P.backdrop);
         for (const char* s : lines) {
-            drawShadowText(s, x, y, (float)fs, sp, Color{ 215, 215, 215, 255 }, BLACK, 1, 1);
+            drawShadowText(s, x, y, (float)fs, sp, P.textReadout, P.shadow, 1, 1);
             y += lineH;
         }
     }
