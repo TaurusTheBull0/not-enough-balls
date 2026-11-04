@@ -3,7 +3,7 @@ extern "C" __declspec(dllimport) int __stdcall FreeConsole(void);
 #endif
 #include <raylib.h>
 #include "app.h"        // Config / App / Layout / FrameInput
-#include "renderer.h"   // main drives Renderer directly (app.renderer->...)
+#include "renderer.h"   // main drives Renderer directly (app.scene.renderer->...)
 #include "gameplay.h"
 #include "settings.h"   // loadSettings over the Config defaults at startup
 #include "sound.h"
@@ -22,7 +22,7 @@ extern "C" __declspec(dllimport) int __stdcall FreeConsole(void);
 //   settings.*    player settings persistence;            theme.*       color themes + the palette
 //   gameplay.*    aiming, sprint/fast-forward stepping, game-over, round logging
 //   renderer.*    the board drawing;                       sound.*       cues + the burst limiter
-//   ui.* / ui_theme.cpp   every screen's immediate-mode chrome
+//   ui.h + ui_<page>.cpp  every screen's immediate-mode chrome (ui_widgets.cpp holds the shared widgets)
 
 int main()
 {
@@ -91,9 +91,9 @@ int main()
         if (txt != nullptr) UnloadFileText(txt);
         return out;
     });
-    loadActiveTheme(app, cfg); // cfg.themeId -> app.theme/pal, BEFORE any Renderer exists (restore below)
-    SetTargetFPS(cfg.targetFps); // 0 = uncapped
-    sound::applyVolume(cfg);     // saved mute/volume applies from the first frame
+    // Theme (cfg.themeId -> app.theme/pal, BEFORE any Renderer exists — the restore below builds one),
+    // frame cap, and the saved mute/volume, all from the first frame.
+    ui::applySettingsSideEffects(app, cfg);
 
     // Restore a saved run if present (no-op otherwise)
     (void)tryRestoreFromLog(app, cfg);
@@ -105,11 +105,7 @@ int main()
 #if !defined(PLATFORM_ANDROID)
         // Minimize -> bounce to the main menu (soft pause), keeping the run intact. On Android raylib
         // auto-pauses the render loop when the app is backgrounded, so the run is preserved without this.
-        if (IsWindowMinimized() && app.screen == Screen::InGame) {
-            app.screen = Screen::MainMenu;
-            app.isAiming = false;
-            app.sprintActive = false; // stop sprint, but keep fast-forward preference
-        }
+        if (IsWindowMinimized() && app.screen == Screen::InGame) pauseToMenu(app);
 #endif
 
         // Sample input once per frame so the raylib-free gameplay module never polls raylib.
@@ -125,7 +121,7 @@ int main()
         }
 
         // Round / simulation control (in-game only)
-        if (app.screen == Screen::InGame && app.game) {
+        if (app.screen == Screen::InGame && app.scene.game) {
             gameplay::handleAiming(app, cfg, in);
             gameplay::stepSimulation(app, cfg, in);
             gameplay::checkGameOver(app, cfg);
@@ -135,7 +131,7 @@ int main()
         // Sound: drain the frame's accumulated gameplay events into one bounded burst (the sprint
         // busy-loop may have run thousands of updates). Unconditional: idle frames just drain
         // all-zero batches.
-        if (app.game) sound::playGameEvents(app.game->drainSoundEvents());
+        if (app.scene.game) sound::playGameEvents(app.scene.game->drainSoundEvents());
 
         BeginDrawing();
         if (app.screen == Screen::InGame || app.screen == Screen::Replay || app.screen == Screen::Debug) {
@@ -147,29 +143,29 @@ int main()
         }
 
         // Board (Renderer owns all in-grid drawing)
-        if (app.screen == Screen::InGame && app.game && app.renderer) {
-            app.renderer->setTransforms(lo.viewToWin, lo.pxPerUnit);
-            app.renderer->updateAimState(app.isAiming, app.aimAnchor, in.mouseView, app.ballDir);
-            app.renderer->render();
+        if (app.screen == Screen::InGame && app.scene) {
+            app.scene.renderer->setTransforms(lo.viewToWin, lo.pxPerUnit);
+            app.scene.renderer->updateAimState(app.isAiming, app.aimAnchor, in.mouseView, app.ballDir);
+            app.scene.renderer->render();
         }
 
         // Replay: a separate seeded Game/Renderer drawn as a static frame (blocks + ball + aim ray)
-        if (app.screen == Screen::Replay && app.replayGame && app.replayRenderer) {
-            if (app.replayNeedsApply) { applyReplayRound(app); app.replayNeedsApply = false; }
-            app.replayRenderer->setTransforms(lo.viewToWin, lo.pxPerUnit);
-            app.replayRenderer->renderReplay();
+        if (app.screen == Screen::Replay && app.replay.scene) {
+            if (app.replay.needsApply) { applyReplayRound(app); app.replay.needsApply = false; }
+            app.replay.scene.renderer->setTransforms(lo.viewToWin, lo.pxPerUnit);
+            app.replay.scene.renderer->renderReplay();
         }
 
         // Debug page: a separate seeded Game/Renderer. Steps the real physics while playing, draws the
         // live sim (or the static pre-fire frame), and overlays the full computed trajectory.
-        if (app.screen == Screen::Debug && app.debugGame && app.debugRenderer) {
-            if (app.debugNeedsApply) { applyDebugRound(app, cfg); app.debugNeedsApply = false; }
+        if (app.screen == Screen::Debug && app.debug.scene) {
+            if (app.debug.needsApply) { applyDebugRound(app, cfg); app.debug.needsApply = false; }
             stepDebug(app, cfg, in.dt);
-            sound::playGameEvents(app.debugGame->drainSoundEvents()); // Debug play sounds like real play
-            app.debugRenderer->setTransforms(lo.viewToWin, lo.pxPerUnit);
-            if (app.debugVolleyLive) app.debugRenderer->render(/*drawScoreText=*/false);
-            else                     app.debugRenderer->renderReplay();
-            app.debugRenderer->drawTrajectory(app.debugTrajectory, 2.0f);
+            sound::playGameEvents(app.debug.scene.game->drainSoundEvents()); // Debug play sounds like real play
+            app.debug.scene.renderer->setTransforms(lo.viewToWin, lo.pxPerUnit);
+            if (app.debug.volleyLive) app.debug.scene.renderer->render(/*drawScoreText=*/false);
+            else                     app.debug.scene.renderer->renderReplay();
+            app.debug.scene.renderer->drawTrajectory(app.debug.trajectory, 2.0f);
         }
 
         // Chrome: each self-guards on app.screen. Order preserved from the original loop, with

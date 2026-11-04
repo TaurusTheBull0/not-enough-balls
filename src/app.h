@@ -106,7 +106,7 @@ struct Scroll {
     float  grabOffset = 0.0f;  // offset when the finger went down...
     float  grabMouseY = 0.0f;  // ...and where, which is also the tap-vs-drag reference
     float  lastOffset = 0.0f;  // velocity sampling
-    double lastTime = 0.0;     // raylib GetTime() seconds; written in ui.cpp
+    double lastTime = 0.0;     // raylib GetTime() seconds; written in ui_widgets.cpp
 };
 
 // Input sampled ONCE per frame in main(), then passed to gameplay/ui so those units never call
@@ -118,6 +118,182 @@ struct FrameInput {
     bool mouseLeftDown = false;
     bool mouseLeftReleased = false;
     double dt = 0.0;
+};
+
+// A Game and the Renderer that draws it, built together (makeScene) and torn down together. The
+// renderer holds a Game&, so it must die FIRST: ~Scene and reset() go renderer-then-game, and the
+// move assignment resets the old pair in that order before taking the new one. Game/Renderer are
+// incomplete in this (raylib-free) header, so the special members are defined in app.cpp.
+struct Scene {
+    std::unique_ptr<Game>     game;
+    std::unique_ptr<Renderer> renderer;
+    Scene();
+    ~Scene();
+    Scene(Scene&& o) noexcept;
+    Scene& operator=(Scene&& o) noexcept;
+    Scene(const Scene&) = delete;
+    Scene& operator=(const Scene&) = delete;
+    explicit operator bool() const { return game && renderer; }   // both built
+    void reset();                                                  // renderer first, then the game
+};
+// Build a Scene: Game(gridDim, blockWidth, ballRadius, ballStart) plus the Renderer drawing it from
+// `theme`/`pal` (App members, updated in place, that outlive it — see App), with cfg's aim constraints
+// (setAimConstraints) and effects tuning (applyGameTuning) applied. Every Game/Renderer pair in App
+// comes from here: the live run, the replay viewer, the Debug page and the two preview scenes.
+Scene makeScene(const Config& cfg, const Theme& theme, const Palette& pal,
+                const Vec2D<int>& gridDim, double blockWidth, double ballRadius, const Vec2D<double>& ballStart);
+
+// A confirm dialog's state: `open`, plus `consumeClick` = swallow the release of the press that opened
+// it (drawConfirmModal clears it). raise() is the "open it from a tap" idiom.
+struct ConfirmModal {
+    bool open = false;
+    bool consumeClick = false;
+    void raise() { open = true; consumeClick = true; }
+};
+
+// A transient status message shown until `until` (raylib GetTime() seconds, written in the ui TUs;
+// this header stays raylib-free). An empty message shows nothing.
+struct Toast {
+    std::string msg;
+    double      until = 0.0;
+};
+
+// ── Per-screen state. Each page owns exactly one of these in App; its press-release latches (press
+// and release must land on the same control), confirm modals, toast and scroll live together. ──
+
+// Main menu, in-game HUD buttons and the Game Over screen.
+struct MenuState {
+    ConfirmModal confirmNewGame;          // New Game over a live run asks first
+    bool pressedGameOverBack = false;
+    bool pressedSpeedButton  = false;     // in-game speed (fast-forward / sprint) button
+    bool pressedBackInGame   = false;     // in-game hamburger
+    int  pressedButton       = -1;        // main-menu button index held (-1 none)
+    std::string gameOverExportMsg;        // auto-export result line shown on the Game Over screen
+};
+
+// History screen. Session-scoped: App is constructed once per process, so the sort choice is
+// remembered while the app stays open and resets only on relaunch (nothing here is persisted).
+struct HistoryState {
+    std::vector<HistoryEntry> entries;    // cached projection of historyPath
+    int    best = 0;                      // max finalScore across the store
+    bool   needsReload = true;            // reload + resort + reset-scroll on next draw
+    int    sortColumn = 0;                // 0 = Game (id == chronological), 1 = Score   (REMEMBERED)
+    bool   sortDescending = true;         // newest/highest first                     (REMEMBERED)
+    Scroll scroll;                        // reset on entry/sort
+    int    pressedHeader = -1;            // -1 none, 0 = Game header, 1 = Score header
+    bool   pressedBack = false;
+    Toast  toast;                         // e.g. the export-saved path
+    // Open-replay confirm (raised from a row tap) + the row it is about
+    ConfirmModal confirmOpenReplay;
+    long   pendingReplayLineIndex = -1;
+    long   pendingReplayId = 0;
+    int    pendingReplayScore = 0;        // shown in the popup
+    std::string pendingReplayEndedAt;     // raw ISO-8601, shown in the popup
+    // Delete-game confirm (raised from a row's delete button) + the row it is about
+    ConfirmModal confirmDeleteGame;
+    long   pendingDeleteLineIndex = -1;
+    long   pendingDeleteId = 0;
+};
+
+// Replay viewer: a separate Game/Renderer (so a live in-progress run is never disturbed) seeded to
+// one logged round at a time. Built by openReplay, torn down whole by exitReplay.
+struct ReplayState {
+    Scene scene;
+    ReplayData data;                      // parsed full record of the game being replayed
+    long id = 0;                          // the game's stored id (shown in the UI)
+    int  round = 0;                       // current round index [0, rounds-1]
+    bool needsApply = true;               // reseed blocks/ball/aim on the next render
+    ConfirmModal confirmExit;             // raised from the back button
+    bool pressedBack = false;
+    int  pressedArrow = -1;               // -1 none, 0 left, 1 right
+    bool sliderDragging = false;
+};
+
+// Debug page (desktop-only bug-investigation tool). A separate Game/Renderer — like the replay
+// viewer — so a live in-progress run is never disturbed. Unlike replay, it can actually run the
+// round's shot through the real physics (play/pause) and overlays the full computed trajectory.
+// Built by openDebug, torn down whole by exitDebug.
+struct DebugState {
+    Scene scene;                          // rebuilt fresh for every round / re-fire (applyDebugRound)
+    ReplayData  data;                     // parsed record loaded from cfg.debugSourcePath
+    Path        trajectory;               // full computed path for the current round's shot (overlay)
+    std::string fileError;                // non-empty => source file couldn't be loaded (shown on-page)
+    int  round = 0;                       // current round index [0, rounds-1]
+    bool needsApply = true;               // reseed board/trajectory on the next render
+    bool playing = false;                 // actively stepping the simulation
+    bool volleyLive = false;              // a volley has been fired and hasn't settled yet
+    bool pressedBack = false;             // press latches, mirroring the replay controls
+    int  pressedArrow = -1;               // -1 none, 0 reverse (prev round), 1 forward (next round)
+    bool pressedPlay = false;
+    bool sliderDragging = false;
+};
+
+// Settings screen (one scrolling page; scroll/drag/tap mirrors the History screen). Nothing is
+// remembered across visits: the menu button sets scrollReset and the page starts from a fresh struct.
+struct SettingsState {
+    Scroll scroll;
+    bool scrollReset = true;              // reset scroll + latches + toast on next draw (set on entry)
+    int  activeSlider = -1;               // row index whose inline slider captured the press (-1 none)
+    bool pressedBack = false;
+    Toast toast;                          // export-all / clear / reset feedback
+    // Confirm modals raised from the Data section (all share drawConfirmModal + App::pressedConfirmButton)
+    ConfirmModal confirmClearHistory, confirmExportAll, confirmResetSettings;
+};
+
+// Customization hub: the themes list (Default + data/themes/*.json), reloaded on entry and after the
+// editor saves/deletes (needsReload), never per frame. Remembered across visits: `themes` (until the
+// next reload) and `laidOutGrid` (the view the hub last LAID OUT — a change resets the scroll at the top
+// of the next frame, see drawCustomization); the rest is reset explicitly on entry/exit. See ui_hub.cpp.
+struct ThemesHubState {
+    std::vector<ThemeEntry> themes;
+    bool   needsReload = true;
+    bool   laidOutGrid = true;
+    Scroll scroll;                        // History-style wheel + click-drag scroll
+    bool   pressedBack = false;
+    bool   pressedNew = false;            // the pinned "New theme" button latch
+    bool   pressedView = false;           // the grid <-> list segmented toggle
+    bool   pressedImport = false;         // header: import
+    // Reorder drag (grab the hamburger handle): the dragged entry floats under the pointer while the
+    // others shift to show where it will land; release commits the order to cfg.themeOrderPath.
+    int    dragIdx = -1;                  // index in `themes` being dragged (-1 none)
+    int    dropIdx = -1;                  // slot it would land in
+    float  dragGrabX = 0.0f, dragGrabY = 0.0f; // pointer offset inside the grabbed slot
+    // The grid view's preview scene: ONE Game drawn through ONE Renderer that is re-themed per card
+    // (Renderer::setTheme), so every card shows the same board. Reseeded on entry from the main menu.
+    Scene  preview;
+    bool   previewReseed = true;
+    Toast  toast;                         // export / import / delete feedback
+    ConfirmModal confirmDelete;           // + the theme it is about
+    std::string pendingDeleteId, pendingDeleteName;
+};
+
+// Theme Editor (Screen::ThemeEditor). The theme being edited (App::editTheme / editBaseline / editPal)
+// stays at the top of App because the preview renderer points at it; everything else about the page
+// is here. Explicit Save + Discard: edits live in editTheme until Save writes themesDir/<id>.json;
+// Back with unsaved changes raises the discard confirm. Nothing is persisted or remembered across
+// visits: openThemeEditor starts from a fresh struct and exitThemeEditor drops it whole.
+struct ThemeEditorState {
+    std::string id;                       // store id being edited; "" until a NEW theme is first saved
+    bool  isNew = false;                  // not on disk yet (New / Duplicate): Save creates the file
+    Scene preview;                        // the frozen dummy scene (PREVIEW_SCENE_SCORE, banded random rows),
+                                          // drawn from editTheme/editPal
+    Scroll scroll;                        // collapsing-header scroll: the first (H0-Hmin) px shrink the scene
+    enum class Capture { None, Sv, Hue };
+    Capture capture = Capture::None;      // a press on a picker square / hue bar captures the drag
+    int   captureTarget = -2;             // which picker target the capture edits (see openPicker)
+    int   openPicker = -1;                // accordion picker under: -1 none, 0 ball, 1 background, 2 accent
+                                          // (the ramp-stop picker, target -1, is always shown under the ramp)
+    int   selectedStop = 0;               // ramp editor selection [0, editTheme.blocks.size())
+    float hsvH = 0.0f, hsvS = 0.0f, hsvV = 1.0f; // picker HSV state (hue survives s/v == 0)
+    int   hsvFor = -2;                    // the target hsv* describes (-2 none) — resynced on switch
+    enum class Field { None, Name, Hex };
+    Field focus = Field::None;            // focused text field (desktop keyboard / Raymob soft keyboard)
+    int   focusTarget = -2;               // Hex field: which picker target it edits
+    std::string buf;                      // the focused field's buffer (ESC discards it)
+    bool  pressedBack = false;
+    bool  pressedSave = false;
+    ConfirmModal confirmDiscard;          // Back with unsaved changes
+    Toast toast;                          // save / export feedback
 };
 
 // All mutable session/UI state (was the scattered locals in main()).
@@ -133,8 +309,7 @@ struct App {
     Theme   editTheme, editBaseline;
     Palette editPal = resolvePalette(Theme{});
 
-    std::unique_ptr<Game>     game;
-    std::unique_ptr<Renderer> renderer;
+    Scene scene;                     // the live run (empty until a game is started or restored)
 
     Screen screen = Screen::MainMenu;
     bool   gameStarted = false;      // controls Continue availability
@@ -150,15 +325,6 @@ struct App {
     double fastForwardTimer = 0.0;
     bool   sprintAvailable = false;
 
-    // Modal + press-release latches (press-then-release must occur on the same control)
-    bool confirmNewGame = false;
-    bool confirmConsumeClick = false;
-    bool pressedGameOverBack = false;
-    bool pressedSpeedButton = false;
-    bool pressedBackInGame = false;
-    int  pressedMainMenuIndex = -1;  // -1 when none
-    int  pressedModalButton = 0;     // 0 none, 1 Cancel, 2 Start New
-
     // One-shot auto-replay after a restore
     bool          autoReplayPending = false;
     bool          autoReplayArmed = false;
@@ -170,136 +336,18 @@ struct App {
     // resolved (animation committed) and log the new resolved state.
     bool wasRowShiftAnimating = false;
 
-    // History screen (session-scoped: these reset only on app launch, since App is constructed once
-    // per process — which is exactly the "remember the sort while the app stays open" semantics).
-    std::vector<HistoryEntry> historyEntries;      // cached projection of historyPath
-    int   historyBest            = 0;              // max finalScore across the store
-    bool  historyNeedsReload     = true;           // reload + resort + reset-scroll on next draw
-    int   historySortColumn      = 0;              // 0 = Ended At, 1 = Score   (REMEMBERED)
-    bool  historySortDescending  = true;           // newest/highest first      (REMEMBERED)
-    Scroll historyScroll;           // px scrolled from top (reset on entry/sort)
-    int   pressedHistoryHeader   = -1;             // -1 none, 0 = Ended At header, 1 = Score header
-    bool  pressedHistoryBack     = false;          // small top-left back-button latch
-    // Transient status toast on the History screen (e.g. the export-saved path). Shown until
-    // historyToastUntil (raylib GetTime() seconds); an empty message shows nothing. Written in
-    // ui.cpp (which has GetTime); app.h stays raylib-free -- it only stores the values.
-    std::string historyToastMsg;
-    double      historyToastUntil = 0.0;
+    // ── Per-screen state (see the structs above) ──
+    MenuState    menu;
+    HistoryState history;
+    ReplayState  replay;
+    DebugState   debug;
+    SettingsState settings;
+    ThemesHubState hub;
+    ThemeEditorState editor;
+    int pressedConfirmButton = 0;         // shared press latch for EVERY confirm modal (0 none, 1 cancel, 2 ok)
 
-    // Replay viewer (a separate Game/Renderer so a live in-progress run is never disturbed).
-    std::unique_ptr<Game>     replayGame;
-    std::unique_ptr<Renderer> replayRenderer;
-    ReplayData replayData;                // parsed full record of the game being replayed
-    long  replayId          = 0;          // the game's stored id (shown in the UI)
-    int   replayRound       = 0;          // current round index [0, rounds-1]
-    bool  replayNeedsApply  = true;       // reseed blocks/ball/aim on the next render
-
-    // Open-replay confirm (raised from a History row click)
-    bool  confirmOpenReplay         = false;
-    bool  confirmOpenConsumeClick   = false;
-    long  pendingReplayLineIndex    = -1;
-    long  pendingReplayId           = 0;
-    int   pendingReplayScore        = 0;          // shown in the open-replay popup
-    std::string pendingReplayEndedAt;             // raw ISO-8601, shown in the popup
-    // Delete-game confirm (raised from a History row's delete button)
-    bool  confirmDeleteGame         = false;
-    bool  confirmDeleteConsumeClick = false;
-    long  pendingDeleteLineIndex    = -1;
-    long  pendingDeleteId           = 0;
-    // Exit-replay confirm (raised from the replay back button)
-    bool  confirmExitReplay         = false;
-    bool  confirmExitConsumeClick   = false;
-    int   pressedConfirmButton      = 0;  // shared latch for both modals (0 none, 1 cancel, 2 ok)
-    // Replay controls
-    bool  pressedReplayBack    = false;
-    int   pressedReplayArrow   = -1;      // -1 none, 0 left, 1 right
-    bool  replaySliderDragging = false;
-
-    // Debug page (desktop-only bug-investigation tool). A separate Game/Renderer — like the replay
-    // viewer — so a live in-progress run is never disturbed. Unlike replay, it can actually run the
-    // round's shot through the real physics (play/pause) and overlays the full computed trajectory.
-    std::unique_ptr<Game>     debugGame;
-    std::unique_ptr<Renderer> debugRenderer;
-    ReplayData  debugData;                 // parsed record loaded from cfg.debugSourcePath
-    Path        debugTrajectory;           // full computed path for the current round's shot (overlay)
-    std::string debugFileError;            // non-empty => source file couldn't be loaded (shown on-page)
-    int   debugRound        = 0;           // current round index [0, rounds-1]
-    bool  debugNeedsApply   = true;        // reseed board/trajectory on the next render
-    bool  debugPlaying      = false;       // actively stepping the simulation
-    bool  debugVolleyLive   = false;       // a volley has been fired and hasn't settled yet
-    // Debug controls (press latches, mirror the replay controls)
-    bool  pressedDebugBack     = false;
-    int   pressedDebugArrow    = -1;       // -1 none, 0 reverse (prev round), 1 forward (next round)
-    bool  pressedDebugPlay     = false;
-    bool  debugSliderDragging  = false;
-
-    // Settings screen (one scrolling page; scroll/drag/tap mirrors the History screen).
-    Scroll settingsScroll;
-    bool  settingsScrollReset = true;      // reset scroll + latches + toast on next draw (set on entry)
-    int   settingsActiveSlider = -1;       // row index whose inline slider captured the press (-1 none)
-    bool  pressedSettingsBack = false;
-    std::string settingsToastMsg;          // transient toast (export-all / clear / reset feedback)
-    double      settingsToastUntil = 0.0;  // raylib GetTime() seconds; written in ui.cpp
-    // Confirm modals raised from the Data section (all share drawConfirmModal + pressedConfirmButton)
-    bool confirmClearHistory  = false;  bool confirmClearConsumeClick     = false;
-    bool confirmExportAll     = false;  bool confirmExportAllConsumeClick = false;
-    bool confirmResetSettings = false;  bool confirmResetConsumeClick     = false;
-
-    // Customization hub: the themes list (Default + data/themes/*.json). Reloaded on entry and after
-    // the editor saves/deletes (themesNeedsReload), never per frame. See src/ui_theme.cpp.
-    std::vector<ThemeEntry> themes;
-    bool  themesNeedsReload = true;
-    bool  themesLaidOutGrid = true;           // the view the hub last LAID OUT; a change resets the scroll
-                                              // at the top of the next frame (see drawCustomization)
-    Scroll themesScroll;                // History-style wheel + click-drag scroll
-    bool  pressedThemesBack = false;
-    bool  pressedThemesNew  = false;          // the pinned "New theme" button latch
-    bool  pressedThemesView = false;          // header: compact <-> grid view toggle
-    bool  pressedThemesImport = false;        // header: import
-    // Reorder drag (grab the hamburger handle): the dragged entry floats under the pointer while the
-    // others shift to show where it will land; release commits the order to cfg.themeOrderPath.
-    int   themesDragIdx = -1;                 // index in app.themes being dragged (-1 none)
-    int   themesDropIdx = -1;                 // slot it would land in
-    float themesDragGrabX = 0.0f, themesDragGrabY = 0.0f; // pointer offset inside the grabbed slot
-    // The grid view's preview scene: ONE Game drawn through ONE Renderer that is re-themed per card
-    // (Renderer::setTheme), so every card shows the same board. Reseeded on entry from the main menu.
-    std::unique_ptr<Game>     hubPreviewGame;
-    std::unique_ptr<Renderer> hubPreviewRenderer;
-    bool  hubPreviewReseed = true;
-    std::string themesToastMsg;               // export / delete feedback (GetTime()-timed, written in ui_theme.cpp)
-    double      themesToastUntil = 0.0;
-    bool  confirmDeleteTheme = false;  bool confirmDeleteThemeConsumeClick = false;
-    std::string pendingDeleteThemeId, pendingDeleteThemeName;
-
-    // ── Theme Editor (Screen::ThemeEditor). editTheme/editBaseline/editPal are at the top of App. ──
-    // Explicit Save + Discard: edits live in editTheme until Save writes themesDir/<editId>.json;
-    // Back with unsaved changes raises the discard confirm. Nothing here is persisted.
-    std::string editId;                       // store id being edited; "" until a NEW theme is first saved
-    bool  editIsNew = false;                  // not on disk yet (New / Duplicate): Save creates the file
-    std::unique_ptr<Game>     previewGame;    // the frozen dummy scene (score 100, banded random rows)
-    std::unique_ptr<Renderer> previewRenderer;// draws previewGame from editTheme/editPal
-    Scroll editScroll;                  // collapsing-header scroll: the first (H0-Hmin) px shrink the scene
-    enum class EditCapture { None, Sv, Hue };
-    EditCapture editCapture = EditCapture::None; // a press on a picker square / hue bar captures the drag
-    int   editCaptureTarget = -2;             // which picker target the capture edits (see editOpenPicker)
-    int   editOpenPicker = -1;                // accordion picker under: -1 none, 0 ball, 1 background, 2 accent
-                                              // (the ramp-stop picker, target -1, is always shown under the ramp)
-    int   editSelectedStop = 0;               // ramp editor selection [0, editTheme.blocks.size())
-    float editHsvH = 0.0f, editHsvS = 0.0f, editHsvV = 1.0f; // picker HSV state (hue survives s/v == 0)
-    int   editHsvFor = -2;                    // the target editHsv* describes (-2 none) — resynced on switch
-    enum class EditField { None, Name, Hex };
-    EditField   editFocus = EditField::None;  // focused text field (desktop keyboard / Raymob soft keyboard)
-    int         editFocusTarget = -2;         // Hex field: which picker target it edits
-    std::string editBuf;                      // the focused field's buffer (ESC discards it)
-    bool  pressedEditBack = false;
-    bool  pressedEditSave = false;
-    bool  confirmDiscardEdit = false;  bool confirmDiscardConsumeClick = false;
-    std::string editToastMsg;
-    double      editToastUntil = 0.0;
-
-    // Live-sim readouts / hooks for the Settings overlays and the Game Over screen.
+    // Live-sim readout for the Settings engine-stats overlay.
     double lastFfFactor = 1.0;             // speed factor applied by the latest stepSimulation frame
-    std::string gameOverExportMsg;         // auto-export result line shown on the Game Over screen
 
     App();
     ~App();   // out-of-line (Game/Renderer complete in app.cpp)
@@ -317,6 +365,24 @@ bool tryRestoreFromLog(App& app, const Config& cfg);
 // Game construction and again whenever one of those settings changes mid-session.
 void applyGameTuning(Game& g, const Config& cfg);
 
+// The speed factor fast-forward applies at `score`: linear in score (cfg.ffPerScore) between the FIXED
+// min/max clamps (deliberately not settings). Shared by gameplay::stepSimulation and the Settings
+// page's live readout, so the two can never drift.
+double fastForwardFactor(const Config& cfg, int score);
+
+// Clear the sprint / fast-forward state (sprintActive, fastForwardActive, fastForwardTimer,
+// sprintAvailable): a new game, game over, and every volley end go through here.
+void resetSpeedState(App& app);
+
+// Soft pause: back to the main menu with the run intact — stops sprint and any aim in progress but
+// keeps the fast-forward preference. The in-game back button and the desktop minimize both use it.
+void pauseToMenu(App& app);
+
+// Finalize + append the live run log to the history store (the live game's score; a no-op without a
+// live log), then, with the auto-export setting on (desktop only), export the fresh record. Returns
+// the export's status line ("" when nothing was exported): Game Over shows it, New Game ignores it.
+std::string archiveLiveRun(const App& app, const Config& cfg);
+
 // Resolve cfg.themeId ("default" or a themesDir/<id>.json slug) into app.theme + app.pal; an unknown
 // or unreadable id falls back to the built-in Default. Called at startup right after loadSettings
 // (BEFORE any Renderer exists — tryRestoreFromLog builds one) and whenever the setting changes.
@@ -326,7 +392,7 @@ void loadActiveTheme(App& app, const Config& cfg);
 // resolve the palette in place so live renderers follow, and persist the choice via saveSettings.
 void setActiveTheme(App& app, Config& cfg, const std::string& id);
 
-// ── Theme Editor lifecycle (src/ui_theme.cpp draws it) ──────────────────────────────────────────
+// ── Theme Editor lifecycle (src/ui_editor.cpp draws it) ─────────────────────────────────────────
 // Open the editor on a copy of `src`. `id` is its store id ("" + isNew=true for a theme that is not on
 // disk yet: New / Duplicate — Save then picks a fresh slug from the name). Builds the preview scene.
 void openThemeEditor(App& app, const Config& cfg, const Theme& src, const std::string& id, bool isNew);
@@ -334,7 +400,7 @@ void openThemeEditor(App& app, const Config& cfg, const Theme& src, const std::s
 // here too, so a preview never shows a block the score could not have produced.
 inline constexpr int PREVIEW_SCENE_SCORE = 99;
 
-// Seed a frozen preview scene into `g`/`r`: PREVIEW_SCENE_SCORE with rows 7..1 holding 2-4 random blocks
+// Seed a frozen preview scene into `g`/`r` (a makeScene pair): PREVIEW_SCENE_SCORE with rows 7..1 holding 2-4 random blocks
 // in the value bands [80,99] [60,80] [40,60] [30,40] [20,30] [10,20] [1,10] (top-down; the top buffer row and
 // the bottom game-over row stay empty), the resting ball at cfg.ballStart, and the aim ray along a
 // random legal upward direction. Random per call; frozen afterwards.

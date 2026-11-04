@@ -1,9 +1,10 @@
 #pragma once
-// Immediate-mode UI "chrome" for Not Enough Balls: the main menu + confirm modal, the Game Over
-// screen, the in-game HUD buttons, and the Settings page (the Customization hub + Theme Editor are
-// in ui_theme.cpp, sharing helpers via ui_internal.h). Each
-// per-screen function draws AND handles its own input, self-guarding on app.screen. This is the
-// only module besides main.cpp / renderer.cpp that includes raylib.
+// Immediate-mode UI "chrome" for Not Enough Balls: the public surface main.cpp drives, one draw function
+// per screen plus the overlays and the Assets loader. Each per-screen function draws AND handles its
+// own input, self-guarding on app.screen. The implementations are one file per page — ui_menu.cpp,
+// ui_history.cpp (History + Replay), ui_debug.cpp, ui_settings.cpp, ui_overlays.cpp, ui_hub.cpp,
+// ui_editor.cpp — over the shared widgets in ui_widgets.cpp (declared in ui_internal.h). Together
+// with main.cpp / renderer.cpp / sound.cpp these are the only raylib includers.
 #include <raylib.h>
 #include "app.h"   // App, Config, Layout
 
@@ -64,7 +65,7 @@ void drawInGameBackButton(App& app, const Config& cfg, const Assets& assets, con
 void drawMainMenu(App& app, const Config& cfg, const Assets& assets, const Layout& lo);
 // Customization hub (Screen::Customization): the themes list — tap to select, Edit / Duplicate,
 // export, delete, plus a pinned "New theme" — and the Theme Editor page (Screen::ThemeEditor) it
-// opens. Both live in src/ui_theme.cpp. They take Config& because the active theme id is a setting.
+// opens (src/ui_hub.cpp and src/ui_editor.cpp). They take Config& because the active theme id is a setting.
 void drawCustomization(App& app, Config& cfg, const Assets& assets, const Layout& lo);
 void drawThemeEditor(App& app, Config& cfg, const Assets& assets, const Layout& lo);
 
@@ -77,6 +78,12 @@ void drawSettings(App& app, Config& cfg, const Assets& assets, const Layout& lo)
 // Post-chrome overlays, drawn LAST every frame: the FPS readout (every screen) and the in-game
 // engine-stats panel (balls / paths / FF factor), both Settings toggles. Draw-only — no input.
 void drawOverlays(App& app, const Config& cfg, const Layout& lo);
+
+// Push the settings that act beyond their Config field: the active theme (cfg.themeId -> app.theme/pal,
+// in place), the frame cap (SetTargetFPS), the live game's effects tuning (applyGameTuning) and the
+// mixer volume. Startup (right after loadSettings, before any Renderer exists) and Settings -> Reset
+// all both go through here.
+void applySettingsSideEffects(App& app, const Config& cfg);
 // Scrollable, sortable list of every finished game (data/history.jsonl): Ended At + Score columns,
 // small back.png top-left, best score top-right. Sort state is remembered for the app session.
 void drawHistory(App& app, const Config& cfg, const Assets& assets, const Layout& lo);

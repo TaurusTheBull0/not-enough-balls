@@ -26,7 +26,7 @@
 // Java side). `outMsg` receives a short status string suitable for an on-screen toast.
 bool exportGameRecord(const char* historyPath, long lineIndex, long id, std::string& outMsg);
 
-// The platform-split write itself, shared by exportGameRecord and the theme export (ui_theme.cpp):
+// The platform-split write itself, shared by exportGameRecord and the theme export (ui_editor.cpp):
 // desktop writes exports/<fileName> (created on demand), Android hands `content` to the SAF picker.
 // `content` is written verbatim (include the trailing newline yourself).
 bool exportTextDocument(const std::string& fileName, const std::string& content, std::string& outMsg);
@@ -36,7 +36,7 @@ bool exportTextDocument(const std::string& fileName, const std::string& content,
 // false there. Android: launches the system "open document" (SAF) picker via
 // NativeLoader.importDocument(String targetPath); the Java side copies the chosen file to `targetPath`
 // (written as <targetPath>.part, then renamed, so it is never read half-written) and the hub polls for
-// it every frame it is open (ui_theme.cpp drawCustomization). Returns true when the picker was launched.
+// it every frame it is open (ui_hub.cpp drawCustomization). Returns true when the picker was launched.
 inline constexpr const char* THEME_IMPORT_DIR_DESKTOP = "exports";
 bool requestImportDocument(const std::string& targetPath, std::string& outMsg);
 

@@ -3,6 +3,11 @@
 // writes screenshots (ui_smoke_<page>.png into the CWD — raylib's TakeScreenshot ignores directories),
 // so a change to the palette / hub / editor can be eyeballed without clicking through the game.
 //
+// Every randomly seeded scene (the hub cards, the Theme Editor preview, a new game's first row) is
+// overwritten with a FIXED board + aim ray (freezeScene), so the PNGs are byte-reproducible run to run:
+// after a refactor, `cmp` against a saved set proves the pixels did not move. The one exception is
+// ui_smoke_editor_fps.png, whose live FPS readout varies.
+//
 //   tests/run_all.sh --ui              (builds build/ui_smoke and runs it from the repo root)
 //   build/ui_smoke [scratchDataDir]    (the dir is wiped, so its name must contain "not_enough_balls_ui_smoke")
 #include <raylib.h>
@@ -12,10 +17,58 @@
 #include "ui.h"
 #include "theme_rl.h"
 #include "settings.h"
+#include "sound.h"      // the Debug branch drains gameplay sound events (a no-op without sound::init)
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <string>
+
+namespace {
+
+// Replace a scene's random board with a fixed layout. `preview` = the editor/hub dummy scene (rows 7..1
+// in the value bands seedPreviewScene uses, score PREVIEW_SCENE_SCORE, the dotted aim ray shown);
+// otherwise a live game's first row (score 1 values) with the ball resting, no ray.
+void freezeScene(Game& g, Renderer& r, const Config& cfg, bool preview) {
+    const Vec2D<int>& dim = g.getGridDim();
+    for (int y = 0; y < dim.y; ++y)
+        for (int x = 0; x < dim.x; ++x) g.setBlock(x, y, 0u);
+    if (preview) {
+        static const unsigned int ROWS[7][7] = {   // top-down: 80-99, 60-80, 40-60, 30-40, 20-30, 10-20, 1-10
+            {  0, 92,  0, 85,  0,  0, 99 },
+            { 70,  0,  0, 64, 77,  0,  0 },
+            {  0,  0, 45,  0, 58, 41,  0 },
+            { 33,  0,  0, 38,  0,  0, 30 },
+            {  0, 25, 21,  0,  0, 28,  0 },
+            {  0,  0,  0, 12, 19,  0, 15 },
+            {  7,  0,  1,  0,  0,  3,  0 },
+        };
+        for (int b = 0, y = dim.y - 2; b < 7 && y >= 1; ++b, --y)
+            for (int x = 0; x < dim.x && x < 7; ++x) g.setBlock(x, y, ROWS[b][x]);
+    } else {
+        static const unsigned int FIRST_ROW[7] = { 1, 0, 1, 2, 0, 0, 1 };
+        for (int x = 0; x < dim.x && x < 7; ++x) g.setBlock(x, dim.y - 2, FIRST_ROW[x]);
+    }
+    const double a = 1.15;                                   // ~66 degrees: a legal upward aim
+    const Vec2D<double> dir(std::cos(a), std::sin(a));
+    r.updateAimState(preview, cfg.ballStart, cfg.ballStart - dir, dir);
+}
+
+// Seed the scratch history store with the finished-game fixtures (each file is one NDJSON record,
+// byte-identical to a history.jsonl line) so the History / Replay pages have rows to show.
+void seedHistory(const Config& cfg) {
+    std::ofstream h(cfg.historyPath, std::ios::binary | std::ios::trunc);
+    for (const char* f : { "tests/fixtures/not_enough_balls_game_3.json", "tests/fixtures/not_enough_balls_game_4.json",
+                           "tests/fixtures/not_enough_balls_game_10.json" }) {
+        std::ifstream in(f, std::ios::binary);
+        std::string line;
+        if (std::getline(in, line)) h << line << '\n';
+        else std::fprintf(stderr, "ui_smoke: missing fixture %s (run from the repo root)\n", f);
+    }
+}
+
+} // namespace
 
 int main(int argc, char** argv) {
     Config cfg;
@@ -42,6 +95,10 @@ int main(int argc, char** argv) {
     Theme cherry; cherry.name = "Cherry"; cherry.background = { 180, 30, 30 }; cherry.accent = { 255, 220, 90 }; cherry.ball = { 255, 240, 240 };
     saveTheme(cfg.themesDir, "cherry", cherry);
 
+    // Three finished games (ids 3, 4, 10) for History / Replay; #4 pinned so the gold star renders.
+    seedHistory(cfg);
+    toggleFavorite(cfg.favoritesPath.c_str(), 4);
+
     if (argc > 3) { cfg.windowDim.x = std::atoi(argv[2]); cfg.windowDim.y = std::atoi(argv[3]); }
     SetConfigFlags(FLAG_MSAA_4X_HINT);
     InitWindow(cfg.windowDim.x, cfg.windowDim.y, "Not Enough Balls ui_smoke");
@@ -52,8 +109,10 @@ int main(int argc, char** argv) {
     loadSettings(cfg);
     loadActiveTheme(app, cfg);
 
-    auto shot = [&](const char* name, auto&& drawFn) {
-        for (int i = 0; i < 4; ++i) {
+    // `frames` runs the page that many frames first: an over-scrolled page needs ~1 s for the scroll
+    // spring (real frame time) to settle on its end stop, or the offset in the PNG is timing-dependent.
+    auto shot = [&](const char* name, auto&& drawFn, int frames = 4) {
+        for (int i = 0; i < frames; ++i) {
             Layout lo = computeLayout(cfg, Vec2D<int>(GetScreenWidth(), GetScreenHeight()));
             BeginDrawing();
             ClearBackground(rl(app.pal.bg));
@@ -63,62 +122,123 @@ int main(int argc, char** argv) {
         TakeScreenshot(name);
         std::printf("wrote %s (%dx%d)\n", name, GetScreenWidth(), GetScreenHeight());
     };
+    // Open the editor on a stored theme and freeze its preview scene.
+    auto openEditor = [&](const char* id) {
+        Theme t;
+        loadThemeById(cfg.themesDir, id, t);
+        openThemeEditor(app, cfg, t, id, false);
+        freezeScene(*app.editor.preview.game, *app.editor.preview.renderer, cfg, true);
+    };
 
     app.screen = Screen::MainMenu;
     shot("ui_smoke_menu.png", [&](const Layout& lo) { ui::drawMainMenu(app, cfg, assets, lo); });
 
-    app.screen = Screen::Settings; app.settingsScrollReset = true;
+    app.screen = Screen::Settings; app.settings.scrollReset = true;
     shot("ui_smoke_settings.png", [&](const Layout& lo) { ui::drawSettings(app, cfg, assets, lo); });
+    // + the reset-all confirm over a status toast
+    app.settings.toast.msg = "Settings reset"; app.settings.toast.until = GetTime() + 60.0;
+    app.settings.confirmResetSettings.raise();
+    shot("ui_smoke_settings_confirm.png", [&](const Layout& lo) { ui::drawSettings(app, cfg, assets, lo); });
+    app.settings.confirmResetSettings.open = false; app.settings.toast.msg.clear();
 
-    app.screen = Screen::Customization; app.themesNeedsReload = true; app.hubPreviewReseed = true;
+    app.screen = Screen::Customization; app.hub.needsReload = true; app.hub.previewReseed = true;
+    ensureHubPreview(app, cfg);
+    freezeScene(*app.hub.preview.game, *app.hub.preview.renderer, cfg, true);
     cfg.themesGridView = false;
     shot("ui_smoke_hub.png", [&](const Layout& lo) { ui::drawCustomization(app, cfg, assets, lo); });
     cfg.themesGridView = true;
     shot("ui_smoke_hub_grid.png", [&](const Layout& lo) { ui::drawCustomization(app, cfg, assets, lo); });
     cfg.themesGridView = false;
 
-    Theme t;
-    loadThemeById(cfg.themesDir, "forest", t);
-    openThemeEditor(app, cfg, t, "forest", false);
+    openEditor("forest");
     shot("ui_smoke_editor_top.png", [&](const Layout& lo) { ui::drawThemeEditor(app, cfg, assets, lo); });
 
-    app.editOpenPicker = 1; app.editScroll.offset = 700.0f;
+    app.editor.openPicker = 1; app.editor.scroll.offset = 700.0f;
     shot("ui_smoke_editor_picker.png", [&](const Layout& lo) { ui::drawThemeEditor(app, cfg, assets, lo); });
 
-    app.editOpenPicker = -1; app.editScroll.offset = 100000.0f; // clamps to the bottom: ramp editor + its picker
-    shot("ui_smoke_editor_ramp.png", [&](const Layout& lo) { ui::drawThemeEditor(app, cfg, assets, lo); });
+    app.editor.openPicker = -1; app.editor.scroll.offset = 100000.0f; // springs back to the bottom: ramp editor + its picker
+    shot("ui_smoke_editor_ramp.png", [&](const Layout& lo) { ui::drawThemeEditor(app, cfg, assets, lo); }, 60);
 
-    loadThemeById(cfg.themesDir, "paper", t);
-    openThemeEditor(app, cfg, t, "paper", false);
-    app.editScroll.offset = 500.0f;
+    openEditor("paper");
+    app.editor.scroll.offset = 500.0f;
     shot("ui_smoke_editor_paper.png", [&](const Layout& lo) { ui::drawThemeEditor(app, cfg, assets, lo); });
 
-    loadThemeById(cfg.themesDir, "cherry", t);
-    openThemeEditor(app, cfg, t, "cherry", false);
-    app.editOpenPicker = 1; app.editScroll.offset = 600.0f;
+    openEditor("cherry");
+    app.editor.openPicker = 1; app.editor.scroll.offset = 600.0f;
     shot("ui_smoke_editor_cherry.png", [&](const Layout& lo) { ui::drawThemeEditor(app, cfg, assets, lo); });
     cfg.fpsOverlay = true;                    // the overlay must follow the IN-EDIT palette
-    loadThemeById(cfg.themesDir, "paper", t);
-    openThemeEditor(app, cfg, t, "paper", false);
+    openEditor("paper");
     shot("ui_smoke_editor_fps.png", [&](const Layout& lo) { ui::drawThemeEditor(app, cfg, assets, lo); ui::drawOverlays(app, cfg, lo); });
     cfg.fpsOverlay = false;
-    loadThemeById(cfg.themesDir, "mono", t);
-    openThemeEditor(app, cfg, t, "mono", false);
+    openEditor("mono");
     shot("ui_smoke_editor_mono.png", [&](const Layout& lo) { ui::drawThemeEditor(app, cfg, assets, lo); }); // a ramp that runs into its own ink
 
     // In-game look with Forest active (the main.cpp render branch, inlined).
     exitThemeEditor(app);
     setActiveTheme(app, cfg, "forest");
     startNewGame(app, cfg);
+    freezeScene(*app.scene.game, *app.scene.renderer, cfg, false);
     app.screen = Screen::InGame;
     shot("ui_smoke_game_forest.png", [&](const Layout& lo) {
         ClearBackground(rl(app.pal.bgMargin));
         DrawRectangle(lo.gridX, lo.gridY, lo.gridW, lo.gridH, rl(app.pal.bg));
-        app.renderer->setTransforms(lo.viewToWin, lo.pxPerUnit);
-        app.renderer->updateAimState(false, app.aimAnchor, app.aimAnchor, app.ballDir);
-        app.renderer->render();
+        app.scene.renderer->setTransforms(lo.viewToWin, lo.pxPerUnit);
+        app.scene.renderer->updateAimState(false, app.aimAnchor, app.aimAnchor, app.ballDir);
+        app.scene.renderer->render();
         ui::drawInGameBackButton(app, cfg, assets, lo);
     });
+
+    // Game Over for that run, with the auto-export line under the Back button.
+    app.screen = Screen::GameOver; app.menu.gameOverExportMsg = "Saved: exports/not_enough_balls_game_7.json";
+    shot("ui_smoke_gameover.png", [&](const Layout& lo) { ui::drawGameOver(app, lo); });
+    app.menu.gameOverExportMsg.clear();
+
+    // Main menu with the New Game confirm up (a run exists, so New Game asks first). Default theme from here.
+    setActiveTheme(app, cfg, DEFAULT_THEME_ID);
+    app.screen = Screen::MainMenu; app.menu.confirmNewGame.raise();
+    shot("ui_smoke_menu_confirm.png", [&](const Layout& lo) { ui::drawMainMenu(app, cfg, assets, lo); });
+    app.menu.confirmNewGame = ConfirmModal{};
+
+    // History: the three fixture games (one pinned), an export toast up; then the open-replay popup.
+    app.screen = Screen::History; app.history.needsReload = true;
+    app.history.toast.msg = "Saved: exports/not_enough_balls_game_3.json"; app.history.toast.until = GetTime() + 60.0;
+    shot("ui_smoke_history.png", [&](const Layout& lo) { ui::drawHistory(app, cfg, assets, lo); });
+    app.history.confirmOpenReplay.raise();
+    app.history.pendingReplayLineIndex = 0; app.history.pendingReplayId = 3; app.history.pendingReplayScore = 31;
+    app.history.pendingReplayEndedAt = "2026-06-26T10:34:02Z";
+    shot("ui_smoke_history_confirm.png", [&](const Layout& lo) { ui::drawHistory(app, cfg, assets, lo); });
+    app.history.confirmOpenReplay.open = false; app.history.toast.msg.clear();
+
+    // Replay viewer: game #3 (physical line 0) scrubbed to round 6 (main.cpp's replay branch, inlined).
+    openReplay(app, cfg, 0, 3);
+    app.replay.round = 5; app.replay.needsApply = true;
+    shot("ui_smoke_replay.png", [&](const Layout& lo) {
+        ClearBackground(rl(app.pal.bgMargin));
+        DrawRectangle(lo.gridX, lo.gridY, lo.gridW, lo.gridH, rl(app.pal.bg));
+        if (app.replay.needsApply) { applyReplayRound(app); app.replay.needsApply = false; }
+        app.replay.scene.renderer->setTransforms(lo.viewToWin, lo.pxPerUnit);
+        app.replay.scene.renderer->renderReplay();
+        ui::drawReplay(app, cfg, assets, lo);
+    });
+    exitReplay(app);
+
+    // Debug page: cfg.debugSourcePath (the game-4 fixture) scrubbed to round 7, the corner-graze repro
+    // (main.cpp's Debug branch, inlined — static frame + the full computed trajectory).
+    openDebug(app, cfg);
+    app.debug.round = 6; app.debug.needsApply = true;
+    shot("ui_smoke_debug.png", [&](const Layout& lo) {
+        ClearBackground(rl(app.pal.bgMargin));
+        DrawRectangle(lo.gridX, lo.gridY, lo.gridW, lo.gridH, rl(app.pal.bg));
+        if (app.debug.needsApply) { applyDebugRound(app, cfg); app.debug.needsApply = false; }
+        stepDebug(app, cfg, static_cast<double>(GetFrameTime()));
+        sound::playGameEvents(app.debug.scene.game->drainSoundEvents());
+        app.debug.scene.renderer->setTransforms(lo.viewToWin, lo.pxPerUnit);
+        if (app.debug.volleyLive) app.debug.scene.renderer->render(/*drawScoreText=*/false);
+        else                     app.debug.scene.renderer->renderReplay();
+        app.debug.scene.renderer->drawTrajectory(app.debug.trajectory, 2.0f);
+        ui::drawDebug(app, cfg, assets, lo);
+    });
+    exitDebug(app);
 
     CloseWindow();
     return 0;

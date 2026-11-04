@@ -131,6 +131,8 @@ struct ReplayRound {
     Vec2D<double> firedPos;
     Vec2D<double> firedDir{0.0, 0.0};
     std::vector<unsigned int> blocks; // row-major grid the player faced this round
+    // Was this round actually fired? ([0,0] is the never-fired sentinel.)
+    bool hasShot() const { return !(firedDir.x == 0.0 && firedDir.y == 0.0); }
 };
 // A whole game's reconstructable state, parsed from one NDJSON record.
 struct ReplayData {

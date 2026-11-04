@@ -7,7 +7,7 @@
 #include "app.h"
 
 // Legal range + UI step for one numeric setting. The single source of truth shared by the loader's
-// clamps (settings.cpp) and the Settings screen's sliders/steppers (ui.cpp), so a hand-edited
+// clamps (settings.cpp) and the Settings screen's sliders/steppers (ui_settings.cpp), so a hand-edited
 // settings.json can never push a value outside what the UI itself allows.
 struct NumRange { double min, max, step; };
 struct SettingsRanges {
