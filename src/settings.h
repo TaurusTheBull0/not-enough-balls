@@ -16,8 +16,9 @@ struct SettingsRanges {
     NumRange sprintUnlockSeconds {0.0,     10.0,      0.25};
     NumRange sprintMaxIters      {20000.0, 1000000.0, 20000.0};
     NumRange soundVolume         {0.0,     100.0,     5.0};
-    // Config::sprintDtStep is deliberately NOT here: it bounds sprint's event-ordering fidelity
-    // (see AGENTS.md §6), so it is a fixed engine constant, not a player setting.
+    // There is no sprint-step setting: the simulation is event-ordered (docs/PHYSICS.md), so a
+    // sprinted volley's outcome never depends on any step size; sprintMaxIters is only the number
+    // of events resolved per frame.
 };
 inline constexpr SettingsRanges SETTINGS_RANGES{};
 

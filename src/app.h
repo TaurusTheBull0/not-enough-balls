@@ -28,11 +28,8 @@ struct Config {
     double        blockWidth = 0.9;        // view units
     double        ballRadius = 0.15;       // view units
     Vec2D<double> ballStart{3.5, 0.15};    // launch origin (center-bottom)
-    double        sprintDtStep = 0.0025;   // ~400 Hz base step while sprinting. FIXED, not a
-                                           // setting: it is the sim-time quantum of the sprint
-                                           // loop and bounds its event-ordering fidelity (finer
-                                           // than any capped-FPS frame window; equality at 400 FPS)
-    int           sprintMaxIters = 200000; // safety cap on the sprint busy-loop
+    int           sprintMaxIters = 200000; // sprint: max simulation events resolved per frame (a cut
+                                           // volley resumes next frame; outcomes never depend on it)
     double        sprintUnlockSeconds = 3.0;
     double        speedMultiplier = 10.0;
     double        aimMinPull = 0.8;
@@ -46,9 +43,8 @@ struct Config {
     // onto these defaults at startup, and the Settings screen (ui::drawSettings) mutates them live;
     // the other writers are setDataDir (paths), setActiveTheme (themeId) and the Customization hub's
     // grid/list toggle (themesGridView). The speed/sprint fields above (speedMultiplier, ffPerScore,
-    // sprintMaxIters, sprintUnlockSeconds) are settings too; the FF min/max clamps, sprintDtStep
-    // (fidelity — see its comment), and every aiming/board/geometry value are deliberately NOT
-    // settable (competitive integrity).
+    // sprintMaxIters, sprintUnlockSeconds) are settings too; the FF min/max clamps and every
+    // aiming/board/geometry value are deliberately NOT settable (competitive integrity).
     bool   sprintEnabled = true;            // false: sprint never unlocks (fast-forward still works)
     bool   skipFastForward = false;         // with sprint on: bypass FF entirely — the speed button
                                             // offers sprint the moment a volley starts

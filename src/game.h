@@ -3,7 +3,6 @@
 #include "ball.h"
 #include "physics.h"
 #include <vector>
-#include <deque>
 #include <memory>
 #include <random>
 #include <algorithm>
@@ -77,8 +76,15 @@ public:
     // maxBounces caps every trace of the volley.
     void launchBall(const Vec2D<double>& startDir, double spawnInterval = 1.0, int maxBounces = MAX_PATH_BOUNCES);
 
-    // Advance all active balls by dt; handle collisions (decrement blocks) and removal.
+    // Advance the simulation by dt (sim-time units): every collision and spawn due within the window
+    // is processed in global time order (see advanceTo), then the cosmetic state ticks. Outcomes do
+    // not depend on dt.
     void update(double dt);
+
+    // Resolve the rest of the current volley in one call (sprint): identical outcome to stepping it,
+    // in at most `maxEvents` events. Returns false if the budget ran out first -- call again next
+    // frame; the volley resumes from exactly where it stopped. True (and the volley ended) otherwise.
+    bool sprintVolley(long maxEvents);
 
     // Active balls and every live path branch (the engine-stats overlay counts the latter)
     const std::vector<Ball>& getActiveBalls() const { return activeBalls; }
@@ -94,9 +100,9 @@ public:
     bool isVolleyInProgress() const { return volleyInProgress; }
     bool hasMovedStartThisVolley() const { return movedStartThisVolley; }
     Vec2D<double> getVolleyOriginStartPos() const { return volleyOriginStartPos; }
-    // Returns true while there are spawn timers remaining for the current volley
-    bool hasPendingSpawns() const { return !pendingSpawns.empty(); }
-    int getPendingSpawnCount() const { return static_cast<int>(pendingSpawns.size()); }
+    // Balls of the current volley that have not entered flight yet
+    bool hasPendingSpawns() const { return nextSpawnIndex < totalToSpawn; }
+    int getPendingSpawnCount() const { return totalToSpawn - nextSpawnIndex; }
 
     // Particle effects
     struct Particle { Vec2D<double> pos; Vec2D<double> vel; double life; double lifeMax; double size; };
@@ -134,16 +140,19 @@ private:
     Vec2D<double> ballStartPos;
     std::vector<unsigned int> blocks;
 
-    // Active round state
-    Path currentPath;
+    // Active round state. The volley's launch direction (the spawn path is re-traced from the
+    // origin along it after a break; see onBlockDestroyed).
+    Vec2D<double> volleyStartDir{ 0.0, 1.0 };
     // All active path branches (owning, stable addresses for Ball::path)
     std::vector<std::unique_ptr<Path>> paths;
     // The path newly spawned balls should inherit (recomputed-from-start branch after breaks)
     const Path* spawnPath = nullptr;
     std::vector<Ball> activeBalls;
-    // Pending spawns: each entry is time remaining until that ball should be spawned
-    // deque used for efficient pop_front when spawning
-    std::deque<double> pendingSpawns;
+    // The spawn clock: ball k enters flight at volley time k * spawnInterval. O(1) per update
+    // (the previous per-ball countdown timers made every update O(pending), i.e. a sprinted volley
+    // O(score^2)).
+    int totalToSpawn = 0;
+    int nextSpawnIndex = 0;
     // Volley state: true while a volley is active (pending spawns or active balls exist)
     bool volleyInProgress = false;
     // Set to true after we've moved startPos for the current volley (so we only do it once)
@@ -155,7 +164,7 @@ private:
     // Max bounces to use when computing paths (persist from last launch)
     int maxBouncesForLaunch = MAX_PATH_BOUNCES;
     // Spawn spacing of the current volley (sim-time units == path distance) and the sim time elapsed
-    // since launch (the sum of every update's dt). Both only inform the instrumentation today.
+    // since launch (the sum of every update's dt); together they decide which window a spawn lands in.
     double spawnInterval = 1.0;
     double volleyClock = 0.0;
     // Instrumentation
@@ -170,8 +179,21 @@ public:
     bool isGameOver() const { return gameOver; }
 
 private:
-    // Handle branching when a block is destroyed: recompute paths and reassign balls
-    void onBlockDestroyed(const Vec2D<int>& destroyedBlock);
+    // Shared-tail branching when a block is destroyed: one new path per (live path, D-index)
+    // group, shared by every ball upstream of that contact (see game.cpp). Fills `repointed` with
+    // the indices of the balls whose path changed (their next event must be re-queued).
+    void onBlockDestroyed(const Vec2D<int>& D);
+    std::vector<int> repointed;
+
+    // The event loop: process every spawn and collision with absolute time <= horizon, in
+    // (time, spawn-before-collision, ball id) order, re-branching on breaks. Stops early after
+    // maxEvents (returns false; state is consistent, the next call continues). See game.cpp.
+    bool advanceTo(double horizon, long maxEvents);
+    double nextEventTime(const Ball& b) const;
+    void finishVolleyIfDone();
+    void tickReturningBalls(double dt);
+    void tickRowShift(double dt);
+    void tickParticles(double dt);
 
     // Setup next-round blocks and start animation without immediately mutating blocks
     void beginRowShiftAnimation();
@@ -181,10 +203,14 @@ private:
     // the initial board and to stage the between-round row shift.
     void computeShiftedBlocks(const std::vector<unsigned int>& src, std::vector<unsigned int>& dst);
 
-    // Random number generation (mt19937, seeded once in the constructor).
+    // Random number generation (mt19937, seeded once in the constructor). `rng` drives the BOARD
+    // (block spawning) only; cosmetics draw from `particleRng` so toggling Particles never changes
+    // the sequence of boards a game produces.
     std::mt19937 rng;
+    std::mt19937 particleRng;
     int randInt(int nExclusive); // uniform int in [0, nExclusive)
     double randUnit();           // uniform real in [0, 1)
+    double particleUnit();       // uniform real in [0, 1) from particleRng
 
     // Return-ball animation data
     std::vector<ReturnBall> returningBalls;

@@ -454,7 +454,8 @@ Path computeBallPath(
     const unsigned int* blocks,
     const Vec2D<int>& gridDim,
     double blockWidth,
-    int maxBounces
+    int maxBounces,
+    double tStart
 ) {
     Path path;
     path.startPos = startPos;
@@ -463,7 +464,7 @@ Path computeBallPath(
     Vec2D<double> pos = startPos;
     Vec2D<double> dir = startDir;
 
-    double tAccum = 0.0; // absolute distance/time since launch
+    double tAccum = tStart; // absolute distance/time since launch
 
     for (int bounce = 0; bounce < maxBounces; ++bounce) {
         Collision outCollision;

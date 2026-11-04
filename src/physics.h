@@ -72,10 +72,16 @@ struct Path {
     void addCollision(const Collision& c);
 };
 
+// Trace a full trajectory from startPos along startDir until the ball lands on the bottom wall (or
+// maxBounces collisions). Collision times are cumulative distances; `tStart` is the time the trace
+// starts at, so a tail traced from a mid-path collision accumulates its times with the SAME
+// floating-point association as a trace from the origin would (which keeps a branched path
+// bit-identical to a fresh trace -- see Game::onBlockDestroyed).
 Path computeBallPath(const Vec2D<double>& startPos,
                      const Vec2D<double>& startDir,
                      double radius,
                      const unsigned int* blocks,
                      const Vec2D<int>& gridDim,
                      double blockWidth,
-                     int maxBounces);
+                     int maxBounces,
+                     double tStart = 0.0);

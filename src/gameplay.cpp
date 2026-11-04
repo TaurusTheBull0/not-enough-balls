@@ -56,13 +56,9 @@ void stepSimulation(App& app, const Config& cfg, const FrameInput& in) {
     if (!game) return;
 
     if (app.sprintActive && cfg.sprintEnabled && game->isVolleyInProgress()) {
-        const double dtFast = cfg.sprintDtStep;   // ~400 Hz base step
-        const int maxIterations = cfg.sprintMaxIters; // safety cap
-        int it = 0;
-        while (game->isVolleyInProgress() && it < maxIterations) {
-            game->update(dtFast * cfg.speedMultiplier);
-            ++it;
-        }
+        // Event-driven: the volley resolves with exactly the outcome watching it would produce, in
+        // at most cfg.sprintMaxIters events this frame; a cut volley resumes on the next frame.
+        game->sprintVolley(cfg.sprintMaxIters);
     } else {
         // Settings: Skip FF jumps straight to sprint (see drawSpeedButtons) — the FF factor and its
         // unlock timer are bypassed entirely, even if a stale fastForwardActive survived toggling

@@ -192,7 +192,8 @@ Outcome runEngine(const ReplayData& rec, const ReplayRound& rr, int score, const
     g.launchBall(rr.firedDir);
     long guard = 0;
     while (g.isVolleyInProgress() && guard++ < 200000000L) {
-        g.update(mode.sprint ? 0.025 : mode.dt);   // TODO(phase 3): sprint mode -> Game::sprintVolley(mode.budget)
+        if (mode.sprint) g.sprintVolley(mode.budget);   // a small --budget exercises the cut/resume path
+        else g.update(mode.dt);
     }
     out.grid = g.getBlocks();
     out.staleHits = g.getVolleyStats().staleHits;

@@ -23,8 +23,12 @@ echo "== volley_stats (engine work counters; the numbers behind docs/WHITEPAPER.
 $CXX $FLAGS src/physics.cpp src/game.cpp src/game_log.cpp tests/volley_stats.cpp -o build/volley_stats
 build/volley_stats --every 0 tests/fixtures/not_enough_balls_game_3.json
 
-echo "== sim_oracle (built; run it by hand until the engine is event-ordered -- see docs/PHYSICS.md)"
-$CXX $FLAGS src/physics.cpp src/game.cpp src/game_log.cpp tests/sim_oracle.cpp -o build/sim_oracle
+echo "== sim_oracle (the engine must match an independent per-ball simulation bit for bit)"
+$CXX $FLAGS -DNEB_SIM_CHECKS src/physics.cpp src/game.cpp src/game_log.cpp tests/sim_oracle.cpp -o build/sim_oracle
+build/sim_oracle --tol 0 --dt 0.025 --max-report 3 tests/fixtures/*.json       # frame-stepped at the old sprint step
+build/sim_oracle --tol 0 --dt 50 --max-report 3 tests/fixtures/*.json          # windows of several board crossings
+build/sim_oracle --tol 0 --engine sprint --max-report 3 tests/fixtures/*.json  # one call per volley
+build/sim_oracle --tol 0 --engine sprint --budget 97 --max-report 3 tests/fixtures/*.json   # cut + resume
 
 echo "== theme_audit"
 $CXX $FLAGS src/theme.cpp tests/theme_audit.cpp -o build/theme_audit

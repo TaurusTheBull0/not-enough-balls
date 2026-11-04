@@ -4,7 +4,7 @@
 // Build (from the repo root):
 //   g++ -std=c++17 -O2 -Isrc src/physics.cpp src/game.cpp src/game_log.cpp tests/volley_stats.cpp -o build/volley_stats
 // Run:
-//   build/volley_stats [--dt 0.025] [--every N] tests/fixtures/not_enough_balls_game_10.json ...
+//   build/volley_stats [--dt 0.025 | --dt 0 (sprint)] [--every N] tests/fixtures/not_enough_balls_game_10.json ...
 //       per fired round: balls, blocks broken, traces (computeBallPath calls), peak live paths,
 //       prefix collisions copied, events processed, update() calls, peak balls in flight
 //   build/volley_stats --scale 100,300,1000,3000 [--round 91] tests/fixtures/not_enough_balls_game_10.json
@@ -40,6 +40,7 @@ Game seeded(const ReplayData& rec, const ReplayRound& rr, int score, double bloc
 void runVolley(Game& g, const Vec2D<double>& dir, double dt) {
     g.launchBall(dir);
     long guard = 0;
+    if (dt <= 0.0) { while (g.isVolleyInProgress() && guard++ < 200000000L) g.sprintVolley(200000); return; }   // --dt 0: sprint
     while (g.isVolleyInProgress() && guard++ < 200000000L) g.update(dt);
 }
 
