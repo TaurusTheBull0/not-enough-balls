@@ -1,0 +1,7 @@
+Computational:
+	block width = 0.9
+	ball radius = 0.15
+	minimum launch angle = 0.045 rad (2.6°)
+
+Cosmetic:
+	indicator point radius = 0.11

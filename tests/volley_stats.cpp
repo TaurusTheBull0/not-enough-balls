@@ -1,5 +1,5 @@
 // volley_stats -- how much work the shared-path engine does per volley, measured on recorded games
-// (or on a synthetic high-score board). raylib-free. The numbers in docs/WHITEPAPER.md come from here.
+// (or on a synthetic high-score board). raylib-free.
 //
 // Build (from the repo root):
 //   g++ -std=c++17 -O2 -Isrc src/physics.cpp src/game.cpp src/game_log.cpp tests/volley_stats.cpp -o build/volley_stats

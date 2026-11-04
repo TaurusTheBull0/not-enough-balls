@@ -1,0 +1,7 @@
+Always 1 block filled
+Always 1 block empty
+Other 5 block: 50% chance to be empty or filled
+
+For all filled blocks:
+- 40% chance to have value = score
+- 10% chance to have value = 2 * score

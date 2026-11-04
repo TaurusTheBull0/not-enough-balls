@@ -30,3 +30,12 @@
 *.dll
 *.dsym
 /NotEnoughBalls
+
+# LaTeX byproducts (docs/paper); the PDF itself is tracked.
+*.aux
+*.fdb_latexmk
+*.fls
+*.log
+*.out
+*.synctex.gz
+*.toc

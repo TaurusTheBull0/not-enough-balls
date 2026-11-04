@@ -3,7 +3,7 @@
 // "Player-tunable settings" block in app.h): loadSettings() overlays data/settings.json onto the
 // built-in defaults at startup, and the Settings screen (ui::drawSettings) mutates Config directly
 // and calls saveSettings() write-through on every committed change. raylib-free, so it joins the
-// fast syntax check (AGENTS.md §3).
+// fast syntax check (docs/ARCHITECTURE.md).
 #include "app.h"
 
 // Legal range + UI step for one numeric setting. The single source of truth shared by the loader's

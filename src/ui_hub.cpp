@@ -1,5 +1,5 @@
 // Customization hub: the themes list as a card grid or a compact list — tap to select, copy / edit /
-// delete per entry, hamburger reorder drag, Import, the pinned New Theme button. See AGENTS.md §9 and
+// delete per entry, hamburger reorder drag, Import, the pinned New Theme button. See docs/ARCHITECTURE.md and
 // src/theme.h. Touch model: wheel + click-drag scroll, a near-stationary release is a tap, only the
 // hamburger grip starts a reorder drag.
 #include "ui_internal.h"

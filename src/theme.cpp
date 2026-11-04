@@ -12,7 +12,7 @@
 
 namespace {
 
-// The original renderer's GRADIENT[9], low -> high value (see AGENTS.md §5/§11).
+// The original renderer's GRADIENT[9], low -> high value (see docs/ARCHITECTURE.md).
 const Rgb8 DEFAULT_STOPS[9] = {
     {240, 192,  80}, {160, 208,  64}, {224,  96,  96}, {240,  64, 102}, {240,  64, 144},
     {208,  64, 160}, { 96, 108, 192}, { 96, 160, 192}, {  0, 160, 160}

@@ -116,8 +116,8 @@ static std::vector<SettingsRowDef> buildSettingsRows(Config& cfg) {
     button (SRowId::ResetAll,     "Reset all settings", "Reset");
 
     header("ADVANCED");
-    // (No sprint-step row: sprintDtStep is a fixed engine constant — it bounds sprint's
-    // event-ordering fidelity, so the player must not control it. See settings.h / AGENTS.md §6.)
+    // (No sprint-step row: the simulation is event-ordered, so a sprinted volley's outcome never
+    // depends on any step; "max iters" is only the number of events resolved per frame. docs/PHYSICS.md)
     numberI(SRowId::SprintIters,  "Sprint max iters",     &cfg.sprintMaxIters, R.sprintMaxIters, DEF.sprintMaxIters);
     toggle (SRowId::StatsOverlay, "Engine stats overlay", &cfg.statsOverlay,   DEF.statsOverlay);
     return rows;

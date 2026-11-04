@@ -14,12 +14,15 @@ $CXX -std=c++17 -fsyntax-only -Wall -Wextra -Isrc \
     src/settings.cpp src/export_log.cpp src/game_log.cpp src/theme.cpp src/gameplay.cpp \
     src/game.cpp src/physics.cpp src/app.cpp
 
+echo "== docs/paper/figdata.cpp (the paper's figure data must still build against the engine)"
+$CXX $FLAGS -fsyntax-only docs/paper/figdata.cpp
+
 echo "== physics_audit"
 $CXX $FLAGS src/physics.cpp src/game_log.cpp tests/physics_audit.cpp -o build/physics_audit
 build/physics_audit --unit
 build/physics_audit --audit tests/fixtures/*.json
 
-echo "== volley_stats (engine work counters; the numbers behind docs/WHITEPAPER.md)"
+echo "== volley_stats (engine work counters)"
 $CXX $FLAGS src/physics.cpp src/game.cpp src/game_log.cpp tests/volley_stats.cpp -o build/volley_stats
 build/volley_stats --every 0 tests/fixtures/not_enough_balls_game_3.json
 

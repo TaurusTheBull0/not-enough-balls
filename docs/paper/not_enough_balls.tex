@@ -1,0 +1,595 @@
+% Simulating a volley of identical balls: the engine of Not Enough Balls next to the original game's approach.
+% Build: latexmk -pdf not_enough_balls.tex
+% Every coordinate and number in the figures comes from the engine: figdata.cpp writes figures/.
+\documentclass[10pt,a4paper]{article}
+
+% ---------- type ----------
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{XCharter}
+\usepackage[scaled=0.97]{sourcesanspro}
+\usepackage[varqu,varl,scaled=0.88]{inconsolata}
+\usepackage[charter]{newtxmath}
+\usepackage{microtype}
+
+% ---------- page: a text column with a caption margin ----------
+\usepackage[a4paper,left=27mm,textwidth=107mm,marginparsep=7mm,marginparwidth=48mm,
+            top=22mm,bottom=24mm,footskip=11mm]{geometry}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,calc}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usepackage{listings}
+\usepackage{booktabs,array}
+\usepackage{caption}
+\usepackage{float}
+\usepackage{sidenotes}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[hidelinks,pdftitle={Simulating a volley of identical balls},pdfauthor={TaurusTheBull0}]{hyperref}
+
+\definecolor{ink}{HTML}{14181D}
+\definecolor{dim}{HTML}{5F6B76}
+\definecolor{rule}{HTML}{C3CAD1}
+\definecolor{faint}{HTML}{EDF0F3}
+\definecolor{blk}{HTML}{E1E6EA}
+\definecolor{path}{HTML}{1D5FD1}
+\definecolor{hot}{HTML}{E4572E}
+\color{ink}
+
+\setlength{\parindent}{1.1em}
+\setlength{\parskip}{0pt}
+\linespread{1.04}
+\frenchspacing
+\clubpenalty=8000 \widowpenalty=8000
+\raggedbottom
+
+\titleformat{\section}{\sffamily\bfseries\fontsize{12.5}{15}\selectfont}
+  {\llap{\color{path}\thesection\hspace{10pt}}}{0pt}{}
+\titlespacing*{\section}{0pt}{19pt plus 4pt minus 2pt}{7pt}
+
+\pagestyle{fancy}\fancyhf{}
+\renewcommand{\headrulewidth}{0pt}
+\fancyfoot[L]{\sffamily\scriptsize\color{dim}Simulating a volley of identical balls}
+\fancyfoot[R]{\sffamily\scriptsize\color{dim}\hspace*{\dimexpr\marginparsep+\marginparwidth\relax}\llap{\thepage}}
+\fancyhfoffset[R]{\dimexpr\marginparsep+\marginparwidth\relax}
+
+\DeclareCaptionFont{sfsmall}{\sffamily\fontsize{7.8}{10}\selectfont}
+\captionsetup{font=sfsmall,labelfont={bf},labelsep=quad,justification=raggedright,singlelinecheck=false,skip=6pt}
+\DeclareCaptionStyle{sidecaption}{font=sfsmall,labelfont={bf},labelsep=newline,justification=raggedright,singlelinecheck=false}
+\DeclareCaptionStyle{marginfigure}{font=sfsmall,labelfont={bf},labelsep=newline,justification=raggedright,singlelinecheck=false}
+\DeclareCaptionStyle{margintable}{font=sfsmall,labelfont={bf},labelsep=newline,justification=raggedright,singlelinecheck=false}
+\DeclareCaptionStyle{widefigure}{font=sfsmall,labelfont={bf},labelsep=quad,justification=raggedright,singlelinecheck=false}
+
+\lstdefinestyle{cpp}{
+  language=C++,basicstyle=\ttfamily\fontsize{8.4}{10.7}\selectfont,columns=fullflexible,keepspaces=true,
+  keywordstyle=\color{path},commentstyle=\color{dim},stringstyle=\color{ink},
+  morekeywords={Vec2,Cell,Collision,Path,Ball},
+  frame=leftline,framerule=0.9pt,rulecolor=\color{rule},xleftmargin=9pt,framexleftmargin=5pt,
+  aboveskip=8pt,belowskip=8pt,showstringspaces=false,breaklines=false}
+\lstset{style=cpp}
+
+% The two lead paragraphs of a section; their labels hang in the left margin.
+\newcommand{\leadlabel}[2]{\llap{\sffamily\bfseries\fontsize{6.3}{8}\selectfont\color{#1}\textls[90]{\MakeUppercase{#2}}\hspace{10pt}}}
+\newcommand{\lead}[2]{%
+  \par\nopagebreak\noindent\leadlabel{hot}{Problem}{\sffamily #1}\par\nopagebreak\vspace{2.5pt}%
+  \noindent\leadlabel{path}{Solution}{\sffamily #2}\par\nopagebreak\vspace{6pt}\noindent\ignorespaces}
+
+% Floats that span the text column and the margin.
+\newlength{\fullwidth}
+\AtBeginDocument{\setlength{\fullwidth}{\dimexpr\textwidth+\marginparsep+\marginparwidth\relax}}
+\newenvironment{widefigure}[1][t]{\begin{figure}[#1]\noindent\begin{minipage}{\fullwidth}\captionsetup{style=widefigure}}
+  {\end{minipage}\hspace*{-\dimexpr\marginparsep+\marginparwidth\relax}\end{figure}}
+\newenvironment{widetable}[1][t]{\begin{table}[#1]\noindent\begin{minipage}{\fullwidth}\captionsetup{style=widefigure}}
+  {\end{minipage}\hspace*{-\dimexpr\marginparsep+\marginparwidth\relax}\end{table}}
+
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\at}[1]{\textit{t}\,=\,#1}
+\newcommand{\neb}{Not Enough Balls}
+
+% ---------- figure vocabulary ----------
+\tikzset{
+  >={Stealth[length=4.2pt,width=3.4pt]},
+  lbl/.style={font=\sffamily\fontsize{6.8}{8}\selectfont,text=dim,inner sep=1.5pt},
+  lblink/.style={lbl,text=ink},
+  ballfill/.style={fill=ink},
+  trace/.style={draw=path,line width=0.6pt,line join=round},
+  stale/.style={draw=dim,line width=0.5pt,dash pattern=on 1.6pt off 1.2pt,line join=round},
+  fresh/.style={draw=hot,line width=0.75pt,line join=round},
+}
+\newcommand{\blk}[3]{\fill[blk,rounded corners=0.5pt] (#1+0.05,#2+0.05) rectangle +(0.9,0.9);
+  \node[font=\sffamily\fontsize{4.4}{5}\selectfont,text=dim,inner sep=0] at (#1+0.5,#2+0.5) {#3};}
+\newcommand{\gone}[2]{\fill[white] (#1+0.03,#2+0.03) rectangle +(0.94,0.94);
+  \draw[hot,line width=0.45pt,dash pattern=on 1.2pt off 0.9pt,rounded corners=0.5pt] (#1+0.05,#2+0.05) rectangle +(0.9,0.9);}
+\newcommand{\ball}[2]{\path[ballfill] (#1,#2) circle[radius=0.15];}
+\newcommand{\contact}[2]{\fill[path] (#1,#2) circle[radius=0.075];}
+\newcommand{\strand}[5]{\pgfmathsetmacro{\sw}{0.22+2.3*sqrt(#5/\VBalls)}\draw[path,line width=\sw pt,line cap=round] (#1,#2)--(#3,#4);}
+\newcommand{\boardframe}[2]{% width, height in cells
+  \foreach \i in {1,...,\numexpr#1-1\relax} \draw[faint,line width=0.3pt] (\i,0)--(\i,#2);
+  \foreach \j in {1,...,\numexpr#2-1\relax} \draw[faint,line width=0.3pt] (0,\j)--(#1,\j);
+  \draw[rule,line width=0.5pt] (0,0)--(0,#2)--(#1,#2)--(#1,0);
+  \draw[ink,line width=0.8pt] (0,0)--(#1,0);}
+
+\begin{document}
+\input{figures/volley}
+\input{figures/branch}
+
+% ---------- title ----------
+\thispagestyle{fancy}
+\noindent{\sffamily\bfseries\fontsize{23}{26}\selectfont Simulating a volley of identical balls}\par
+\vspace{5pt}
+\noindent{\sffamily\fontsize{12}{15}\selectfont\color{dim}The Not Enough Balls engine, compared with the original game}\par
+\vspace{9pt}
+\noindent{\sffamily\small TaurusTheBull0\hspace{0.8em}{\color{dim}November 2026}}\par
+\vspace{14pt}
+
+\begin{margintable}[2pt]   % the numbers are figures/scale.dat, rounded
+\sffamily\fontsize{7.8}{10.5}\selectfont
+\begin{tabular}{@{}rrrr@{}}
+\toprule
+balls & contacts & traces & time \\
+\midrule
+137 & 979 & 4 & 0.02 ms \\
+1\,000 & 7\,108 & 4 & 0.14 ms \\
+10\,000 & 70\,962 & 4 & 1.6 ms \\
+100\,000 & 709\,503 & 4 & 15 ms \\
+\bottomrule
+\end{tabular}
+\caption{The volley of Figure~\ref{fig:volley} at four sizes, block values scaled with the ball
+count. Each row is one call that resolves the whole volley, on one core of a Ryzen~7 9800X3D.}
+\label{tab:scale}
+\end{margintable}
+
+\noindent{\fontsize{10.6}{15}\selectfont
+A volley is $N$ identical balls fired from one point in one direction, and $N$ grows by one
+every round. The original game moves each ball on its own, frame by frame, and its fast-forward
+merges balls into groups, which changes the result. Not Enough Balls traces the trajectory once and lets
+every ball read it, repairs it only where a destroyed block changes it, and applies contacts in time
+order from a queue. The volley in Figure~\ref{fig:volley} needs four traces whether $N$ is 137 or
+100\,000. At the larger size it resolves in 15~ms, and the result is the same, bit for bit, whether
+it is watched, fast-forwarded or skipped.\par}
+
+% ---------- Figure 1 ----------
+\begin{widefigure}[!b]
+\begin{tikzpicture}[x=0.538cm,y=0.538cm]
+  \newcommand{\panel}[3]{%
+    \node[anchor=base west,inner sep=0,font=\sffamily\fontsize{8.6}{10}\selectfont] at (0,9.42) {{\bfseries\color{path}#1}\hspace{0.5em}{\bfseries #2}};
+    \node[anchor=north west,inner sep=0,text width=3.72cm,align=flush left,font=\sffamily\fontsize{7.4}{9.4}\selectfont] at (0,-0.42) {#3};}
+  \begin{scope}
+    \boardframe{7}{9} \VBlocks
+    \draw[trace] \VLaunch; \VContacts
+    \path[ballfill] \VStart circle[radius=0.15];
+    \panel{1}{Trace}{One path with \VLaunchContacts\ contacts, computed before the first ball leaves.}
+  \end{scope}
+  \begin{scope}[xshift=4.14cm]
+    \boardframe{7}{9} \VBlocks
+    \draw[trace] \VLaunch; \VShared
+    \panel{2}{Share}{\at{\VShareTime}. \VSharedCount\ balls are in flight, one cell length apart. All of them read that path.}
+  \end{scope}
+  \begin{scope}[xshift=8.28cm]
+    \boardframe{7}{9} \VBlocks \VFirstBroken
+    \draw[stale] \VOldTail; \draw[fresh] \VNewTail; \draw[trace,line width=0.75pt] \VPrefix;
+    \VKept {\tikzset{ballfill/.style={fill=hot}}\VMoved}
+    \panel{3}{Repair}{\at{\VBreakTime}. The block marked 13 breaks on its thirteenth hit. The \VMovedCount\ balls behind it and the \VWaiting\ waiting take the {\color{hot}new tail}. The breaker and the \VAheadCount\ ahead keep the {\color{dim}old one}.}
+  \end{scope}
+  \begin{scope}[xshift=12.42cm]
+    \boardframe{7}{9} \VBlocks \VBroken
+    \VFlow
+    \panel{4}{Whole volley}{\VBalls\ balls flew \VRoutes\ distinct routes, from \VTraces\ traces. Line width shows how many balls used a segment.}
+  \end{scope}
+\end{tikzpicture}
+\caption{One recorded volley of \VBalls\ balls, drawn from the engine's own data. Blue is the stored
+path, orange the tail traced after the first block broke, dashed gray the tail it replaces. A dashed
+outline marks a block destroyed in this volley. Time \textit{t} is counted in cell lengths flown.}
+\label{fig:volley}
+\end{widefigure}
+
+\section{The game and the original engine}
+
+Blocks are squares of side $0.9$ centered in the cells of a $7\times 9$ grid, each carrying a number.
+Balls are discs of radius $0.15$ that move in straight lines at constant speed and reflect off the
+walls and the blocks. A contact lowers the block's number by one, and at zero the block is removed.
+A volley fires $N$ balls from one point in one direction, one cell length apart. When all of them
+have returned to the floor the blocks move down a row, a new row enters at the top, and $N$ goes up
+by one.
+
+As far as I can tell from playing it, the original computes every ball separately: each frame, every
+ball in flight is moved one step and tested against the blocks around it. The work grows with $N$,
+and a contact is located only to within a step. Long volleys also take long to watch, so the
+original has a fast-forward, which fires groups. At a score of 300 one object on screen stands for
+six balls. If it meets a block with four points left, the block breaks and the object carries on as
+two. Its six hits land in one instant, where six balls would have arrived one after another, so a
+fast-forwarded shot can leave a different board than the same shot at normal speed.
+
+\neb\ is built on one property of the rules. A ball's flight is fixed by its launch point, its
+direction and the set of blocks. Every ball of a volley shares the first two, and the set of blocks
+changes only when one breaks. Until then all $N$ flights are the same flight, shifted in time.
+Sections 2 to 5 turn that into an engine in four steps, and Table~\ref{tab:compare} lists them.
+The code shown is condensed from the engine's source.
+
+\begin{widetable}[H]
+\sffamily\fontsize{8.3}{11.4}\selectfont
+\begin{tabular}{@{}>{\bfseries}p{26mm}>{\raggedright\arraybackslash}p{56mm}>{\raggedright\arraybackslash}p{61mm}>{\color{dim}}r@{}}
+\toprule
+ & \bfseries Original game & \bfseries Not Enough Balls & \\
+\midrule
+Contacts & found by stepping and testing, to within one step & solved in closed form & \S2 \\
+Flights & computed per ball, $N$ times & one stored path, read by all $N$ balls & \S3 \\
+A block breaks & nothing is stored, so nothing needs fixing & stored paths are repaired from the contact before it & \S4 \\
+Order of hits & by frame, then by position in the ball list & by time, from a heap & \S5 \\
+Fast-forward & fires groups of balls; the outcome changes & reads further into the same queue; same outcome & \S5 \\
+Work per volley & $N\,T/\Delta t$ collision tests & a few traces, plus one heap operation per contact & \S6 \\
+\bottomrule
+\end{tabular}
+\caption{The two engines side by side. $T$ is the length of a flight and $\Delta t$ the step.}
+\label{tab:compare}
+\end{widetable}
+
+\section{Trace a flight contact by contact}
+
+\lead{A stepped ball is moved and tested once per frame. A flight of length $T$ costs $T/\Delta t$
+tests, and every contact is found up to one step late.}
+{Solve for the first contact along a ray in closed form. A whole flight becomes a short list of
+contacts, computed once and exact to rounding.}
+Speed is constant, so the distance flown serves as time. A disc of radius $r$ touching a square is
+the same event as its center touching that square grown by $r$, which is a rounded square with four
+flat faces and four quarter-circle corners (Figure~\ref{fig:contact}). A face reflects one component
+of the direction $U$. A corner is the intersection of the ray $P+tU$ with a circle of radius $r$
+about the corner point $B$, and $U$ reflects about the normal at the contact:%
+\begin{marginfigure}[-5.3cm]
+\begin{tikzpicture}[x=2.3cm,y=2.3cm]
+  \fill[blk] (-0.45,-0.45) rectangle (0.45,0.45);
+  \draw[dim,line width=0.5pt,dash pattern=on 2.2pt off 1.6pt,rounded corners=0.345cm] (-0.6,-0.6) rectangle (0.6,0.6);
+  \coordinate (F) at (-0.2,0.6);
+  \coordinate (B) at (0.45,0.45);
+  \coordinate (Q) at ($(B)+(35:0.15)$);
+  \coordinate (P) at ($(Q)+(70:0.8)$);
+  \draw[ink,line width=0.35pt] (F) circle[radius=0.15];
+  \draw[ink,line width=0.35pt] (Q) circle[radius=0.15];
+  \draw[trace,line width=0.85pt] ($(F)+(118:0.7)$) -- (F);
+  \draw[trace,line width=0.85pt,->] (F) -- ($(F)+(62:0.55)$);
+  \draw[trace,line width=0.85pt] (P) -- (Q);
+  \draw[trace,line width=0.85pt,->] (Q) -- ($(Q)+(0:0.52)$);
+  \draw[hot,line width=0.7pt,->] (B) -- ($(B)+(35:0.46)$);
+  \fill[path] (F) circle[radius=0.027]; \fill[path] (Q) circle[radius=0.027];
+  \fill[ink] (B) circle[radius=0.022]; \fill[ink] (P) circle[radius=0.022];
+  \node[lblink,anchor=north east,inner sep=2pt] at (B) {$B$};
+  \node[lblink,anchor=south west,inner sep=2pt] at (P) {$P$};
+  \node[lblink,anchor=east,inner sep=3pt] at ($(P)!0.42!(Q)$) {$U$};
+  \node[lbl,text=hot,anchor=south west,inner sep=1pt] at ($(B)+(35:0.46)$) {$n$};
+  \draw[dim,line width=0.4pt,<->] (0.05,-0.45) -- (0.05,-0.6);
+  \node[lbl,anchor=west,inner sep=2.5pt] at (0.05,-0.525) {$r$};
+  \node[lbl,anchor=south,inner sep=0] at (0,-0.4) {block};
+\end{tikzpicture}
+\caption{A ball against a block is a point against the block grown by the ball radius (dashed).
+A face flips one component of $U$. A corner reflects $U$ about the normal $n$ through the
+corner point $B$. Only the entering root counts: the other one would send a ball that has just
+left a corner back into the block.}
+\label{fig:contact}
+\end{marginfigure}
+
+\begin{lstlisting}
+// Ray P + tU against the circle of radius r about B.   D = P - B
+double b    = dot(D, U);
+double disc = b*b - dot(D, D) + r*r;
+if (disc < 0) return false;          // the ray misses the circle
+double t = -b - std::sqrt(disc);     // the entering root
+if (t < 0)    return false;          // the circle is behind the ball
+Vec2 Q = P + U*t;                    // ball center at contact
+Vec2 n = (Q - B) / r;                // outward normal
+hitPos = Q;  hitDir = U - 2*dot(U, n)*n;  hitTime = t;
+\end{lstlisting}
+
+To find which block is hit first, the ray is walked through the grid one cell at a time, and at
+each cell the blocks in the $3\times 3$ cells around it are tested (Figure~\ref{fig:search}). The
+earliest contact that occurs before the ray leaves the cell ends the search. A trace repeats this
+from contact to contact until the ball is back on the floor, and stores each contact as a position,
+an outgoing direction, the distance flown so far and the cell hit.%
+\begin{marginfigure}[-3.5cm]
+\begin{tikzpicture}[x=0.775cm,y=0.775cm]
+  \foreach \x/\y/\n in {0/0/1,1/0/2,1/1/3,2/1/4,3/1/5,3/2/6,4/2/7} {
+    \fill[path!10] (\x,\y) rectangle +(1,1);
+    \node[lbl,text=path!80,anchor=south west,inner sep=1.3pt] at (\x,\y) {\n};}
+  \draw[rule!55,line width=0.35pt] (0,0) grid (6,4);
+  \draw[rule,line width=0.5pt] (0,0) rectangle (6,4);
+  \foreach \x/\y in {2/2,4/0,1/3} \fill[blk] (\x+0.05,\y+0.05) rectangle +(0.9,0.9);
+  \fill[blk!55!dim] (5.05,2.05) rectangle +(0.9,0.9);
+  \draw[hot,line width=0.6pt,dash pattern=on 2pt off 1.4pt] (3,1) rectangle (6,4);
+  \coordinate (S) at (0.5,0.6);
+  \coordinate (K) at (4.9,2.5);
+  \draw[trace,line width=0.85pt] (S) -- (K);
+  \draw[trace,line width=0.85pt,->] (K) -- ($(K)+(-0.86,0.371)$);
+  \draw[ink,line width=0.35pt] (K) circle[radius=0.15];
+  \fill[path] (K) circle[radius=0.065]; \fill[ink] (S) circle[radius=0.06];
+\end{tikzpicture}
+\caption{The search for the first contact. The ray crosses seven cells. From each one the blocks in
+the surrounding $3\times 3$ cells are tested, dashed here for cell 7, and the search stops at the
+first contact inside the current cell's span.}
+\label{fig:search}
+\end{marginfigure}
+
+\section{Share one path among all balls}
+
+\lead{The $N$ balls of a volley leave from the same point in the same direction. Tracing each of
+them produces $N$ copies of one list.}
+{Trace once. A ball keeps a pointer to the path, the index of the last contact it passed and its
+launch time.}
+Ball $k$ launches at time $k\,s$, where the spacing $s$ is one cell length. At time $t$ it has flown
+$t-k\,s$ and sits on the segment that follows contact \code{lastCollisionIndex}, so its position is
+an interpolation between two stored points (Figure~\ref{fig:unrolled}). Moving a ball past a contact
+is one increment. The board is consulted only when a path is traced.
+
+\begin{lstlisting}
+struct Collision { Vec2 pos, dir; double time; Cell block; };
+struct Path { Vec2 startPos, startDir; std::vector<Collision> collisions; };
+struct Ball {
+    const Path* path;           // shared with the rest of the volley
+    int    lastCollisionIndex;  // -1 until the first contact
+    double spawnTime;           // k * s for ball k
+};
+double nextEventTime(const Ball& b) {
+    return b.spawnTime + b.path->collisions[b.lastCollisionIndex + 1].time;
+}
+\end{lstlisting}
+
+\begin{marginfigure}[-4.1cm]
+\begin{tikzpicture}[x=1cm,y=-0.212cm]
+  \newcommand{\tickwall}[1]{\draw[dim,line width=0.5pt] (-0.09,#1)--(0.12,#1);}
+  \newcommand{\tickblock}[1]{\draw[ink,line width=0.6pt] (-0.09,#1)--(0.3,#1); \fill[blk!30!dim] (0.3,#1) ++(0,-1.6pt) rectangle ++(3.2pt,3.2pt);}
+  \newcommand{\tickbroken}[1]{\draw[hot,line width=0.7pt] (-0.09,#1)--(0.3,#1); \fill[hot] (0.3,#1) ++(0,-1.6pt) rectangle ++(3.2pt,3.2pt);}
+  \newcommand{\tickfloor}[1]{\draw[ink,line width=0.9pt] (-0.18,#1)--(0.18,#1);}
+  \newcommand{\tick}[2]{\csname tick#2\endcsname{#1}}
+  \newcommand{\band}[3]{\pgfmathparse{#3>0.75}\ifnum\pgfmathresult=1 \node[lbl,inner sep=0,anchor=east] at (1.05,#1) {\ifnum#2<0 \textminus\the\numexpr-#2\relax\else#2\fi};\fi}
+  \newcommand{\flown}[1]{\fill[ink] (0,#1) circle[radius=1.55pt];}
+  \draw[path,line width=0.75pt] (0,0) -- (0,\VLaunchLength);
+  \VTicks \VBands \VSharedAt
+  \draw[ink,line width=0.9pt] (-0.18,0)--(0.18,0);
+  \node[lbl,anchor=east,inner sep=0] at (-0.32,0) {launch};
+  \node[lbl,anchor=east,inner sep=0] at (-0.32,\VLaunchLength) {floor};
+  \node[lbl,anchor=south east,inner sep=0] at (1.05,-1.5) {index};
+  \draw[dim,line width=0.4pt] (-0.14,17.6) -- (-0.34,17.6) (-0.14,18.6) -- (-0.34,18.6);
+  \draw[dim,line width=0.4pt,<->] (-0.28,17.6) -- (-0.28,18.6);
+  \node[lbl,anchor=east,inner sep=0] at (-0.42,18.1) {$s$};
+\end{tikzpicture}
+\caption{The path of Figure~\ref{fig:volley} as a line, launch at the top, with the
+\VSharedCount\ balls of panel~2. Ticks are its \VLaunchContacts\ contacts: long for a block, short
+for a wall, orange for the block that breaks later. The numbers give the index a ball holds on each
+stretch.}
+\label{fig:unrolled}
+\end{marginfigure}
+
+\section{Repair the path when a block breaks}
+
+\lead{When a block is destroyed, every stored path that reaches it later is wrong from that contact
+on.}
+{Keep the contacts before the destroyed block and trace the rest again. One new trace serves every
+ball that has not reached that contact yet.}
+A contact is the first obstacle along its segment. Removing a block $D$ cannot change a segment
+that ended on something else, so a path that never hits $D$ stays valid, and a path that first hits
+$D$ at contact $i$ stays valid up to contact $i-1$. When $D$ breaks, every path in use is searched
+for contacts with $D$. A ball with none ahead of it keeps its path. A ball with one ahead, the first
+at index $i$, moves to a new path $q$: contacts $0$ to $i-1$ of the old path, then a tail traced
+from contact $i-1$ on the board without $D$ (Figure~\ref{fig:branch}).
+
+The path $q$ is built once per path and index and shared by every ball that needs it. A moved ball
+keeps its index and its distance flown, because nothing behind it has changed. Balls not yet
+launched count as one ball at index $-1$. The ball that broke $D$ is already past contact $i$, so
+it moves only if its path meets $D$ again.
+
+\begin{figure}[H]
+\sidecaption{The instant a block breaks, on a small board. Balls are one cell length apart and
+do not move between the two panels; only the path they point to changes. The tail of $q$ is traced
+from $c_{i-1}$, the contact before $D$.\label{fig:branch}}
+\begin{tikzpicture}[x=0.78cm,y=0.78cm]
+  \tikzset{pt/.style={font=\fontsize{8}{9}\selectfont,text=ink,inner sep=2.5pt}}
+  \newcommand{\scene}{\boardframe{6}{5}
+    \fill[blk,rounded corners=0.5pt] (3.05,1.05) rectangle +(0.9,0.9);}
+  \newcommand{\note}[2]{%
+    \node[anchor=base west,inner sep=0,font=\sffamily\bfseries\fontsize{8.6}{10}\selectfont] at (0,5.3) {#1};
+    \node[anchor=north west,inner sep=0,text width=4.6cm,align=flush left,font=\sffamily\fontsize{7.4}{9.4}\selectfont] at (0,-0.3) {#2};}
+  \begin{scope}
+    \scene
+    \fill[blk!55!dim,rounded corners=0.5pt] (2.05,2.05) rectangle +(0.9,0.9);
+    \node[font=\fontsize{8}{9}\selectfont,text=white,inner sep=0] at (2.5,2.5) {$D$};
+    \draw[trace,line width=0.75pt] \BPrefix; \draw[trace,line width=0.75pt] \BOldTail;
+    \BBehind \BAhead \path[ballfill] \BHit circle[radius=0.15];
+    \node[pt,anchor=north west,inner sep=0pt,xshift=5.5pt,yshift=-1.5pt] at \BSeed {$c_{i-1}$};
+    \node[pt,anchor=north east,inner sep=4pt] at \BHit {$c_i$};
+    \node[pt,text=path,anchor=west,inner sep=4pt] at (4.45,2.5) {$p$};
+    \note{Before}{All \BTotal\ balls are on path {\color{path}$p$}. The ball at $c_i$ is about to take the last point off $D$.}
+  \end{scope}
+  \begin{scope}[xshift=5.3cm]
+    \scene
+    \draw[hot,line width=0.45pt,dash pattern=on 1.2pt off 0.9pt,rounded corners=0.5pt] (2.05,2.05) rectangle +(0.9,0.9);
+    \draw[stale] \BOldTail; \draw[fresh] \BNewTail; \draw[trace,line width=0.75pt] \BPrefix;
+    {\tikzset{ballfill/.style={fill=hot}}\BBehind}
+    \BAhead \path[ballfill] \BHit circle[radius=0.15];
+    \node[pt,anchor=north west,inner sep=0pt,xshift=5.5pt,yshift=-1.5pt] at \BSeed {$c_{i-1}$};
+    \node[pt,text=dim,anchor=west,inner sep=4pt] at (4.45,2.5) {$p$};
+    \node[pt,text=hot,anchor=east,inner sep=4pt] at (2.35,1.1) {$q$};
+    \note{After}{The \BBehindCount\ balls behind the break follow {\color{hot}$q$}: $p$ up to $c_{i-1}$, then a new tail. The breaker and the \BAheadCount\ ahead keep {\color{dim}$p$}.}
+  \end{scope}
+\end{tikzpicture}
+\end{figure}
+
+The tail starts at contact $i-1$, a point the earlier trace computed, and continues the distance
+count from that contact's value. The repaired path is therefore identical, to the last bit, to a
+fresh trace from the launch point on the current board. The exact seed matters because the board is
+a dispersing billiard. After a free flight of length $\ell$, a corner of radius $r$ turns a
+direction error $\varepsilon$ into about $2\ell\varepsilon/r$, a factor of 13 for every cell of
+flight. A tail started from a ball's interpolated position differs from the fresh trace in the last
+bits, and some ten corner bounces later it hits different blocks.
+
+\begin{lstlisting}
+void onBlockDestroyed(Cell D) {
+    for (const Path* p : pathsInUse()) {         // the spawn path included
+        auto hits = contactsWith(*p, D);         // indices on p, ascending
+        for (Ball& b : ballsOn(p)) {
+            auto i = firstAfter(hits, b.lastCollisionIndex);  // upper_bound
+            if (i != hits.end()) b.path = repaired(p, *i);
+        }
+    }
+}
+// repaired(p, i), built once per (p, i): contacts 0..i-1 of p, followed by
+// computeBallPath(c.pos, c.dir, board, c.time)  with  c = p->collisions[i-1]
+\end{lstlisting}
+
+\section{Apply contacts in time order}
+
+\lead{A frame loop moves balls in list order. Two balls that reach a block within one frame hit it
+in list order, whichever arrived first, so the result depends on the frame length.}
+{The time of every pending contact is known. Keep them in a min-heap and apply them in time order.
+A frame only sets how far to read.}
+Ball $k$ launches at $k\,s$, and a ball in flight reaches its next contact at
+\code{nextEventTime}. The loop takes whichever is due first, the next launch or the top of the
+heap, applies it and pushes that ball's following contact (Figure~\ref{fig:queue}). At equal times
+a launch goes first, then the ball launched earlier. When a block breaks, the balls that moved to a
+repaired path are pushed again with their new times, and their old entries are dropped when they
+surface.
+
+\begin{figure}[H]
+\sidecaption{Four balls on one path. Each row is the same sequence of contacts, shifted by the
+launch spacing $s$. Merged on one axis the rows form the queue, which the engine applies from left
+to right. The bars cut the queue into calls: one per frame, one per fast-forwarded frame, or a
+single call for sprint. The cuts differ and the sequence stays the same.\label{fig:queue}}
+\begin{tikzpicture}[x=1.0cm,y=1cm]
+  \def\offs{1.45,2.75,4.2,5.5}
+  \foreach \k in {0,1,2,3} {
+    \draw[faint,line width=0.35pt] (\k,-0.39*\k) -- (\k,-1.88);
+    \foreach \o in \offs \draw[faint,line width=0.35pt] (\k+\o,-0.39*\k) -- (\k+\o,-1.88);}
+  \foreach \k in {0,1,2,3} {
+    \draw[path!45,line width=0.6pt] (\k,-0.39*\k) -- (\k+5.5,-0.39*\k);
+    \draw[path,line width=0.6pt,fill=white] (\k,-0.39*\k) circle[radius=1.7pt];
+    \foreach \o in \offs \fill[path] (\k+\o,-0.39*\k) circle[radius=1.7pt];
+    \node[lbl,anchor=east,inner sep=0] at (-0.28,-0.39*\k) {ball \k};}
+  \draw[dim,line width=0.4pt,<->] (1.45,0.2) -- (2.45,0.2);
+  \node[lbl,anchor=south,inner sep=1.5pt] at (1.95,0.2) {$s$};
+  \draw[ink,line width=0.6pt,->] (-0.05,-1.88) -- (9.05,-1.88);
+  \foreach \k in {0,1,2,3} {
+    \draw[path,line width=0.6pt,fill=white] (\k,-1.88) circle[radius=1.7pt];
+    \foreach \o in \offs \fill[path] (\k+\o,-1.88) circle[radius=1.7pt];}
+  \node[lbl,anchor=east,inner sep=0] at (-0.28,-1.88) {queue};
+  \node[lbl,anchor=north east,inner sep=0] at (9.05,-2.0) {time};
+  \foreach \i in {0,...,14} \fill[rule] (0.6*\i+0.03,-2.6) rectangle (0.6*\i+0.57,-2.46);
+  \foreach \i in {0,...,3} \fill[rule] (2.25*\i+0.03,-2.93) rectangle (2.25*\i+2.22,-2.79);
+  \fill[rule] (0.03,-3.26) rectangle (8.97,-3.12);
+  \node[lbl,anchor=east,inner sep=0] at (-0.28,-2.53) {frames};
+  \node[lbl,anchor=east,inner sep=0] at (-0.28,-2.86) {fast-forward};
+  \node[lbl,anchor=east,inner sep=0] at (-0.28,-3.19) {sprint};
+  \draw[path,line width=0.6pt,fill=white] (6.5,0.2) circle[radius=1.7pt];
+  \node[lbl,anchor=west,inner sep=3.5pt] at (6.5,0.2) {launch};
+  \fill[path] (7.75,0.2) circle[radius=1.7pt];
+  \node[lbl,anchor=west,inner sep=3.5pt] at (7.75,0.2) {contact};
+\end{tikzpicture}
+\end{figure}
+
+\begin{lstlisting}
+void advanceTo(double horizon) {
+    for (;;) {
+        double tSpawn = next < N ? next * s : INF;
+        double tHit   = heap.empty() ? INF : heap.top().time;
+        double t      = std::min(tSpawn, tHit);
+        if (t == INF || t > horizon) return;      // nothing left, or not due
+        if (tSpawn <= tHit) { launch(next++); continue; }
+        Ball& b = balls[heap.pop().ball];
+        const Collision& c = b.path->collisions[++b.lastCollisionIndex];
+        if (isBlock(c) && --points[c.block] == 0) onBlockDestroyed(c.block);
+        if (isFloor(c)) land(b); else heap.push({ nextEventTime(b), b });
+    }
+}
+\end{lstlisting}
+
+The horizon is the only thing the caller chooses. Normal play passes the current time plus one
+frame. Fast-forward passes a longer span. Sprint, the button that finishes a volley at once, passes
+infinity. The events and their order are the same in all three, and so is the board they leave.
+Figure~\ref{fig:events} shows the whole queue of the volley in Figure~\ref{fig:volley}.
+
+\begin{figure}[H]
+\sidecaption{All \VEvents\ contacts of the volley in Figure~\ref{fig:volley}: time across, one row per
+ball. Blue contacts were stored by the launch trace, orange ones by a repair. The gray line is the
+launch of each ball. The two breaks appear as steps. Each changes the contacts of the balls behind
+it from that moment on and leaves everything above it and to its left as it was.\label{fig:events}}
+\begin{tikzpicture}[x=0.0575cm,y=-0.029cm]
+  \newcommand{\ev}[3]{\ifnum#3=1 \fill[path] (#1,#2) circle[radius=0.42pt];\else \fill[hot] (#1,#2) circle[radius=0.42pt];\fi}
+  \newcommand{\brk}[2]{\draw[ink,line width=0.5pt] (#1,#2) circle[radius=2.3pt];}
+  \draw[rule,line width=0.5pt] (0,0) -- (136,136) node[lbl,pos=0.6,sloped,below,inner sep=2.5pt] {launch};
+  \VApplied \VBreakMarks
+  \draw[ink,line width=0.4pt] (34.2,10.4) -- (45.5,3.6);
+  \node[lblink,anchor=west,inner sep=1.5pt] at (45.5,3.6) {first break};
+  \draw[ink,line width=0.4pt] (78,65.4) -- (91.5,56.6);
+  \node[lblink,anchor=west,inner sep=1.5pt] at (91.5,56.6) {second break};
+  \draw[rule,line width=0.5pt,->] (0,142) -- (163,142);
+  \foreach \t in {0,50,100,150} { \draw[rule,line width=0.5pt] (\t,142) -- (\t,145.5); \node[lbl,anchor=north,inner sep=2pt] at (\t,145.5) {\t}; }
+  \node[lbl,anchor=north east,inner sep=0] at (163,147.5) {time};
+  \foreach \k in {0,50,100,136} { \draw[rule,line width=0.5pt] (-3.5,\k) -- (-6,\k); \node[lbl,anchor=east,inner sep=2pt] at (-6,\k) {\k}; }
+  \node[lbl,anchor=south,rotate=90,inner sep=0] at (-17,68) {ball};
+\end{tikzpicture}
+\end{figure}
+
+\section{Cost}
+
+Per volley, a per-ball stepper makes $N\,T/\Delta t$ position updates, each with its own collision
+tests. \neb\ makes one trace per repaired path and one heap operation per contact, at
+$O(\log A)$ for $A$ balls in flight.
+
+Table~\ref{tab:scale} follows the volley of Figure~\ref{fig:volley} from 137 balls to 100\,000,
+with the block values scaled alike. The trace count stays at four, and the four traces compute
+29~contacts between them, which is all the collision geometry the volley needs at any size. What
+grows is the number of contacts applied, seven per ball here, at about 20~ns each. At the speed the
+game displays, a sixth of a cell per frame, a stepper would make 14~million position updates for
+the 100\,000-ball volley (Figure~\ref{fig:cost}b).
+
+Across the 346 recorded rounds in the test set, with up to 172 balls, a volley took 10.3 traces on
+average and 106 at most (Figure~\ref{fig:cost}a). The count depends on which blocks break and on how
+many paths are in use when they do, and it shows no trend with $N$.
+
+\begin{widefigure}[H]
+\begin{tikzpicture}
+\begin{axis}[name=rounds,width=7.7cm,height=5.0cm,
+  xlabel={balls in the volley},ylabel={traces},xmin=0,xmax=180,ymin=0,ymax=118,
+  xtick={0,50,100,150},xticklabels={0,50,100,150},ytick={0,50,100},yticklabels={0,50,100},
+  axis lines=left,axis line style={rule,line width=0.5pt},tick style={rule,line width=0.5pt},
+  tick label style={font=\sffamily\fontsize{7}{8}\selectfont,text=dim},
+  label style={font=\sffamily\fontsize{7.8}{9}\selectfont},
+  ymajorgrids,grid style={faint,line width=0.4pt},clip=false]
+  \addplot[dim,line width=0.5pt,dash pattern=on 2pt off 1.5pt,domain=0:118] {x}
+    node[lbl,pos=0.78,sloped,above,inner sep=2pt] {one trace per ball};
+  \addplot[only marks,mark=*,mark size=0.95pt,path,fill opacity=0.5,draw opacity=0] table[x=balls,y=traces] {figures/rounds.dat};
+  \draw[hot,line width=0.6pt] (axis cs:137,4) circle[radius=3pt];
+  \draw[hot,line width=0.4pt] (axis cs:138.6,8.5) -- (axis cs:154,44);
+  \node[lbl,text=hot,anchor=south,inner sep=1.5pt] at (axis cs:155,44) {Figure~1};
+  \node[font=\sffamily\bfseries\fontsize{8.6}{10}\selectfont,anchor=south west,inner sep=0] at (rel axis cs:-0.13,1.04) {a};
+\end{axis}
+\begin{loglogaxis}[at={(rounds.south east)},anchor=south west,xshift=1.45cm,width=7.7cm,height=5.0cm,
+  xlabel={balls in the volley},ylabel={operations per volley},xmin=100,xmax=130000,ymin=1,ymax=1e8,
+  xtick={100,1000,10000,100000},xticklabels={100,{1\,000},{10\,000},{100\,000}},
+  ytick={10,1000,100000,10000000},yticklabels={10,{10\textsuperscript{3}},{10\textsuperscript{5}},{10\textsuperscript{7}}},
+  axis lines=left,axis line style={rule,line width=0.5pt},tick style={rule,line width=0.5pt},
+  tick label style={font=\sffamily\fontsize{7}{8}\selectfont,text=dim},
+  label style={font=\sffamily\fontsize{7.8}{9}\selectfont},
+  ymajorgrids,grid style={faint,line width=0.4pt},clip=false]
+  \addplot[dim,line width=0.8pt,mark=*,mark size=1.1pt] table[x=balls,y=steps] {figures/scale.dat}
+    node[lbl,pos=0.42,sloped,above,inner sep=3pt] {position updates, per-ball stepper};
+  \addplot[path,line width=0.8pt,mark=*,mark size=1.1pt] table[x=balls,y=events] {figures/scale.dat}
+    node[lbl,text=path,pos=0.42,sloped,below,inner sep=3pt] {contacts applied, this engine};
+  \addplot[hot,line width=0.8pt,mark=*,mark size=1.1pt] table[x=balls,y=traces] {figures/scale.dat}
+    node[lbl,text=hot,pos=0.42,above,inner sep=3pt] {traces, this engine};
+  \node[font=\sffamily\bfseries\fontsize{8.6}{10}\selectfont,anchor=south west,inner sep=0] at (rel axis cs:-0.13,1.04) {b};
+\end{loglogaxis}
+\end{tikzpicture}
+\caption{(a)~Traces against balls for each of the 346 recorded rounds. An engine that traces every ball separately sits on the dashed line or above it. (b)~The volley of Figure~\ref{fig:volley} scaled up, on logarithmic
+axes.}
+\label{fig:cost}
+\end{widefigure}
+
+\section{Verification}
+
+The engine is checked against a second simulator that shares only the contact search with it. The
+second one keeps a position and a direction per ball, finds every ball's next contact on its own,
+and computes all of them again after each break. Both were run on the 346 recorded rounds with the
+engine stepped at two frame lengths, sprinted in one call, and sprinted in slices of 97 events. In
+every case the two event streams are equal: the same ball, block, time and position at every step,
+compared without a tolerance.
+
+\end{document}

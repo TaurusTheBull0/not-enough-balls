@@ -1,7 +1,7 @@
 // Theme Editor: the collapsing preview scene over the Name / Ball / Background / Accent rows with the
 // accordion HSV picker, the ramp mode chip and the ramp-stop editor with its own picker, Export, and
 // the explicit Save / Discard. Drawn in the IN-EDIT palette (app.editPal): the page is itself the live
-// sample of the UI colors. See AGENTS.md §9 and src/theme.h.
+// sample of the UI colors. See docs/ARCHITECTURE.md and src/theme.h.
 #include "ui_internal.h"
 #include "renderer.h"   // the preview scene draws through app.editor.preview.renderer
 #include "export_log.h" // exportTextDocument (the Export button)
