@@ -9,6 +9,8 @@ struct Ball {
     const Path* path = nullptr; // pointer to the path this ball follows (not owned)
     double time = 0.0;          // current time along the path (same units as Collision.time)
     int lastCollisionIndex = -1; // index of last collision passed; -1 means before first collision
+    double spawnTime = 0.0;     // absolute volley time of the spawn (= id * spawn interval)
+    int id = 0;                 // spawn ordinal within the volley (0-based); the event tie-break key
 
     Ball() = default;
     Ball(const Path* p, double t = 0.0) : path(p), time(t), lastCollisionIndex(-1) {}

@@ -7,6 +7,7 @@
 #include <memory>
 #include <random>
 #include <algorithm>
+#include <functional>
 
 // Per-frame sound-event ledger (raylib-free, like everything in this header). launchBall/update
 // accumulate into it across however many update() calls one frame makes — the sprint busy-loop can
@@ -21,6 +22,36 @@ struct GameSoundEvents {
     int  wallBounces  = 0;        // left/right/top wall reflections (NOT the (-1,-1) splice markers)
     int  ballLandings = 0;        // bottom-wall arrivals (the docking first ball + returners)
 };
+
+// Per-volley work counters, reset by launchBall. Read by tests/volley_stats and tests/sim_oracle;
+// the engine-stats overlay could show them too. Cheap: a handful of increments per event.
+struct VolleyStats {
+    long   traces = 0;                 // computeBallPath calls (the only expensive primitive)
+    long   prefixCollisionsCopied = 0; // collisions copied into branch-path prefixes
+    long   events = 0;                 // collisions processed (block hits, wall bounces, landings)
+    long   spawns = 0, blockHits = 0, blockBreaks = 0, wallBounces = 0, landings = 0;
+    long   capEndedBalls = 0;          // balls whose path hit MAX_PATH_BOUNCES without landing
+    long   emptyPathBalls = 0;         // balls spawned onto a path with no collisions at all
+    long   staleHits = 0;              // collisions with a block that was already 0 (must stay 0)
+    long   budgetCuts = 0;             // advance calls that stopped early on their event budget
+    long   updates = 0;                // update() calls while the volley was in progress
+    size_t maxLivePaths = 0, maxActiveBalls = 0;
+};
+
+// One simulation event, in the order the engine processed it. absTime = spawnTime + pathTime is the
+// volley-absolute time of the event; tests/sim_oracle compares these against an independent
+// per-ball simulation. Only produced when a sink is installed (setEventSink), so it costs nothing
+// in the game itself.
+struct SimEvent {
+    enum class Kind { Spawn, Hit, Break, Wall, Land, CapEnd };
+    Kind          kind = Kind::Spawn;
+    double        absTime = 0.0;
+    int           ballId = 0;
+    Vec2D<int>    block{ -2, -2 };   // grid cell, (-1, wallId) for walls, (-2,-2) for spawns
+    Vec2D<double> pos, dir;          // the ball's position / outgoing direction at the event
+    double        pathTime = 0.0;    // distance along the ball's path at the event
+};
+using EventSink = std::function<void(const SimEvent&)>;
 
 class Game {
 public:
@@ -71,6 +102,11 @@ public:
     struct Particle { Vec2D<double> pos; Vec2D<double> vel; double life; double lifeMax; double size; };
     const std::vector<Particle>& getParticles() const { return particles; }
 
+    // Instrumentation (tests / tooling): the per-volley counters and the optional event stream.
+    const VolleyStats& getVolleyStats() const { return stats; }
+    void setEventSink(EventSink s) { sink = std::move(s); }
+    double getVolleyClock() const { return volleyClock; }   // sim time since the volley was launched
+
     // Copy-and-reset the accumulated sound events (see GameSoundEvents above). Called once per
     // frame by main.cpp; a frame with no update() calls just drains an all-zero batch.
     GameSoundEvents drainSoundEvents() {
@@ -118,6 +154,15 @@ private:
     int score = 1; // balls per volley == base block health == fast-forward scale; starts at 1
     // Max bounces to use when computing paths (persist from last launch)
     int maxBouncesForLaunch = MAX_PATH_BOUNCES;
+    // Spawn spacing of the current volley (sim-time units == path distance) and the sim time elapsed
+    // since launch (the sum of every update's dt). Both only inform the instrumentation today.
+    double spawnInterval = 1.0;
+    double volleyClock = 0.0;
+    // Instrumentation
+    VolleyStats stats;
+    EventSink   sink;
+    void emitEvent(SimEvent::Kind kind, int ballId, double absTime, const Vec2D<int>& block,
+                   const Vec2D<double>& pos, const Vec2D<double>& dir, double pathTime);
 public:
     int getScore() const { return score; }
     void setScore(int s) { if (s >= 1) score = s; }

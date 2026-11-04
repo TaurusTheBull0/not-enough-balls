@@ -124,7 +124,7 @@ void Game::beginRowShiftAnimation() {
     rowShiftJustStarted = true;
 }
 
-void Game::launchBall(const Vec2D<double>& startDir, double spawnInterval, int maxBounces) {
+void Game::launchBall(const Vec2D<double>& startDir, double interval, int maxBounces) {
     // Disallow launching a new volley while one is already in progress
     if (volleyInProgress) return;
     // Disallow launching if the game is over
@@ -132,8 +132,12 @@ void Game::launchBall(const Vec2D<double>& startDir, double spawnInterval, int m
     // Also block launches during between-round row shift animation
     if (rowShiftAnimating) return;
     maxBouncesForLaunch = maxBounces;
+    spawnInterval = interval;
+    volleyClock = 0.0;
+    stats = VolleyStats{};
     // compute a new path using stored ball start position and provided startDir
     currentPath = computeBallPath(ballStartPos, startDir, ballRadius, blocks.data(), gridDim, blockWidth, maxBounces);
+    ++stats.traces;
     // Clear existing active balls and reset pending spawns
     activeBalls.clear();
     pendingSpawns.clear();
@@ -155,7 +159,17 @@ void Game::launchBall(const Vec2D<double>& startDir, double spawnInterval, int m
     }
 }
 
+void Game::emitEvent(SimEvent::Kind kind, int ballId, double absTime, const Vec2D<int>& block,
+                     const Vec2D<double>& pos, const Vec2D<double>& dir, double pathTime) {
+    if (!sink) return;
+    SimEvent e;
+    e.kind = kind; e.absTime = absTime; e.ballId = ballId; e.block = block;
+    e.pos = pos; e.dir = dir; e.pathTime = pathTime;
+    sink(e);
+}
+
 void Game::update(double dt) {
+    if (volleyInProgress) { volleyClock += dt; ++stats.updates; }
     // Process pending spawns: decrement timers and spawn balls whose timer reached zero
     if (!pendingSpawns.empty()) {
         for (double &t : pendingSpawns) t -= dt;
@@ -174,8 +188,13 @@ void Game::update(double dt) {
             const double overshoot = -pendingSpawns.front();
             Ball b(p0, overshoot - dt);
             b.lastCollisionIndex = -1;
+            b.id = score - static_cast<int>(pendingSpawns.size());   // spawn ordinal
+            b.spawnTime = static_cast<double>(b.id) * spawnInterval;
             activeBalls.push_back(b);
             soundEvents.ballSpawns++;
+            ++stats.spawns;
+            if (p0->collisions.empty()) ++stats.emptyPathBalls;
+            emitEvent(SimEvent::Kind::Spawn, b.id, b.spawnTime, Vec2D<int>(-2, -2), p0->startPos, p0->startDir, 0.0);
             // remove the first pending spawn efficiently
             pendingSpawns.pop_front();
         }
@@ -215,15 +234,20 @@ void Game::update(double dt) {
             // Process the collision we just reached
             int idx = b.lastCollisionIndex;
             if (idx < 0 || idx >= static_cast<int>(colls.size())) break;
-            const Collision &c = colls[idx];
+            const Collision c = colls[idx];   // a copy: a break below may re-point this ball's path
             const Vec2D<int> hit = c.block;
+            ++stats.events;
+            const double absT = b.spawnTime + c.time;
 
             // Block collision
             if (hit.x >= 0 && hit.y >= 0) {
                 unsigned int val = getBlock(hit.x, hit.y);
+                if (val == 0) ++stats.staleHits;
                 if (val > 0) {
                     setBlock(hit.x, hit.y, val - 1);
                     if (val - 1 == 0) {
+                        ++stats.blockBreaks;
+                        emitEvent(SimEvent::Kind::Break, b.id, absT, hit, c.pos, c.dir, c.time);
                         // The current ball broke this block. Before branching other balls,
                         // recompute this ball's tail starting exactly at this collision using
                         // the outgoing (reflected) direction c.dir under the updated blocks.
@@ -244,6 +268,8 @@ void Game::update(double dt) {
                         // Compute tail from the collision point/direction in the updated grid
                         Path tail = computeBallPath(c.pos, c.dir, ballRadius,
                                                      blocks.data(), gridDim, blockWidth, maxBouncesForLaunch);
+                        ++stats.traces;
+                        stats.prefixCollisionsCopied += idx + 1;
                         for (const Collision& ct : tail.collisions) {
                             Collision c2 = ct;
                             c2.time += c.time; // offset to maintain absolute timeline
@@ -260,16 +286,24 @@ void Game::update(double dt) {
                         soundEvents.blockBreaks++;
                     } else {
                         soundEvents.blockHits++;
+                        ++stats.blockHits;
+                        emitEvent(SimEvent::Kind::Hit, b.id, absT, hit, c.pos, c.dir, c.time);
                     }
                 }
             }
 
             // Side/top wall reflection. Explicit y range: splice markers are (-1,-1), bottom is (-1,3).
-            if (hit.x == -1 && hit.y >= 0 && hit.y <= 2) soundEvents.wallBounces++;
+            if (hit.x == -1 && hit.y >= 0 && hit.y <= 2) {
+                soundEvents.wallBounces++;
+                ++stats.wallBounces;
+                emitEvent(SimEvent::Kind::Wall, b.id, absT, hit, c.pos, c.dir, c.time);
+            }
 
             // Bottom wall hit sentinel
             if (hit.x == -1 && hit.y == 3) {
                 soundEvents.ballLandings++;
+                ++stats.landings;
+                emitEvent(SimEvent::Kind::Land, b.id, absT, hit, c.pos, c.dir, c.time);
                 // Exact ground-hit position from collision data
                 Vec2D<double> hitPos = c.pos;
 
@@ -294,13 +328,21 @@ void Game::update(double dt) {
         }
     }
 
+    stats.maxLivePaths = std::max(stats.maxLivePaths, paths.size());
+    stats.maxActiveBalls = std::max(stats.maxActiveBalls, activeBalls.size());
+
     // Remove balls that have passed the end of their path (supports branching)
     activeBalls.erase(std::remove_if(activeBalls.begin(), activeBalls.end(), [&](const Ball &b){
         if (!b.path) return true; // safety: kill if no path
         const auto &colls = b.path->collisions;
         if (colls.empty()) return false; // no collisions => treat as infinite path
         double endT = colls.back().time;
-        return b.time >= endT;
+        if (b.time < endT) return false;
+        if (!(colls.back().block.x == -1 && colls.back().block.y == 3)) {   // ended by the bounce cap, not a landing
+            ++stats.capEndedBalls;
+            emitEvent(SimEvent::Kind::CapEnd, b.id, b.spawnTime + endT, colls.back().block, colls.back().pos, colls.back().dir, endT);
+        }
+        return true;
     }), activeBalls.end());
 
     // Advance return animations at constant speed
@@ -429,6 +471,7 @@ void Game::onBlockDestroyed(const Vec2D<int>& destroyedBlock) {
 
                 // Compute tail from the ball's current state with updated blocks
                 Path tail = computeBallPath(curPos, curDir, ballRadius, blocks.data(), gridDim, blockWidth, maxBouncesForLaunch);
+                ++stats.traces;
 
                 // Build a new path: prefix up to b.lastCollisionIndex, then a splice collision at b.time,
                 // then the new tail with times offset by b.time so the absolute-time timeline is preserved.
@@ -439,6 +482,7 @@ void Game::onBlockDestroyed(const Vec2D<int>& destroyedBlock) {
                 for (int k = 0; k <= prefixEnd && k < static_cast<int>(p->collisions.size()); ++k) {
                     personal->collisions.push_back(p->collisions[k]);
                 }
+                stats.prefixCollisionsCopied += prefixEnd + 1;
                 // Splice marker collision at the ball's current state (block sentinel -1,-1)
                 Collision splice;
                 splice.pos = curPos;
@@ -470,6 +514,7 @@ void Game::onBlockDestroyed(const Vec2D<int>& destroyedBlock) {
     if (!paths.empty()) {
         Path updated = computeBallPath(volleyOriginStartPos, currentPath.startDir, ballRadius,
                                        blocks.data(), gridDim, blockWidth, maxBouncesForLaunch);
+        ++stats.traces;
         paths.emplace_back(std::make_unique<Path>(updated));
         spawnPath = paths.back().get();
     }

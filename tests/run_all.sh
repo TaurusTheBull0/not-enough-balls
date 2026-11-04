@@ -19,6 +19,13 @@ $CXX $FLAGS src/physics.cpp src/game_log.cpp tests/physics_audit.cpp -o build/ph
 build/physics_audit --unit
 build/physics_audit --audit tests/fixtures/*.json
 
+echo "== volley_stats (engine work counters; the numbers behind docs/WHITEPAPER.md)"
+$CXX $FLAGS src/physics.cpp src/game.cpp src/game_log.cpp tests/volley_stats.cpp -o build/volley_stats
+build/volley_stats --every 0 tests/fixtures/not_enough_balls_game_3.json
+
+echo "== sim_oracle (built; run it by hand until the engine is event-ordered -- see docs/PHYSICS.md)"
+$CXX $FLAGS src/physics.cpp src/game.cpp src/game_log.cpp tests/sim_oracle.cpp -o build/sim_oracle
+
 echo "== theme_audit"
 $CXX $FLAGS src/theme.cpp tests/theme_audit.cpp -o build/theme_audit
 build/theme_audit
