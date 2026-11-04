@@ -461,7 +461,7 @@ void drawMainMenu(App& app, const Config& cfg, const Assets& assets, const Layou
     int btnW = std::min(std::max(240, (int)std::lround(lo.pxPerUnit * 4.0)), GetScreenWidth() - 80);
     // One extra button on desktop only: the Debug page (Android drops it — the i==5 dispatch is
     // #if'd out below). The five core buttons are ALWAYS centered as a block of five; the desktop
-    // Debug button is appended BELOW them and deliberately left OUT of the centring math, so its
+    // Debug button is appended BELOW them and deliberately left OUT of the centering math, so its
     // presence never shifts the other five up (Resume stays clear of the title logo either way).
     const int coreButtons = 5;
     int numButtons = coreButtons;
@@ -1190,7 +1190,7 @@ void drawDebug(App& app, const Config& cfg, const Assets& assets, const Layout& 
 
     // --- Data readout panel (top-left, below the bar; translucent so it stays legible over blocks) ---
     {
-        double ang = hasShot ? std::atan2(rr.firedDir.y, rr.firedDir.x) * 180.0 / PI : 0.0;
+        double ang = hasShot ? std::atan2(rr.firedDir.y, rr.firedDir.x) * 180.0 / NEB_PI : 0.0;
         int liveBalls = app.debugGame ? (int)app.debugGame->getActiveBalls().size() : 0;
         int blocksLeft = 0;
         if (app.debugGame) for (unsigned int v : app.debugGame->getBlocks()) if (v != 0) ++blocksLeft;

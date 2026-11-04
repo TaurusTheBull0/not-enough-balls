@@ -189,6 +189,7 @@ Palette resolvePalette(const Theme& t) {
     p.particle      = t.blocks.empty() ? Rgb8{ 240, 192, 80, 255 } : withA(t.blocks.front(), 255);
     p.danger        = { 240, 120, 120, 255 };
     p.blockText     = rampInk(t.blocks);                       // Default: black
+    p.trajectory    = isDark ? Rgb8{ 90, 220, 240, 255 } : Rgb8{ 0, 110, 130, 255 }; // Debug overlay (alpha at the draw site)
     return p;
 }
 

@@ -14,8 +14,9 @@
 //            actual write happens later in NativeLoader.onActivityResult (a normal file save, not
 //            the share sheet).
 //
-// raylib-free (the Android branch pulls JNI via raymob.h, not raylib), so it can be syntax-checked
-// standalone:  g++ -std=c++17 -fsyntax-only -Isrc src/export_log.cpp
+// raylib-free on desktop, so it can be syntax-checked standalone:
+//   g++ -std=c++17 -fsyntax-only -Isrc src/export_log.cpp
+// (the Android branch includes raymob.h for JNI, which itself pulls in raylib.h)
 
 #include <string>
 
@@ -35,7 +36,7 @@ bool exportTextDocument(const std::string& fileName, const std::string& content,
 // false there. Android: launches the system "open document" (SAF) picker via
 // NativeLoader.importDocument(String targetPath); the Java side copies the chosen file to `targetPath`
 // (written as <targetPath>.part, then renamed, so it is never read half-written) and the hub polls for
-// it (App::importPending). Returns true when the picker was launched.
+// it every frame it is open (ui_theme.cpp drawCustomization). Returns true when the picker was launched.
 inline constexpr const char* THEME_IMPORT_DIR_DESKTOP = "exports";
 bool requestImportDocument(const std::string& targetPath, std::string& outMsg);
 

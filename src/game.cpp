@@ -1,6 +1,4 @@
 #include "game.h"
-#include <cstdlib>
-#include <ctime>
 #include <algorithm>
 #include <cmath>
 #include <climits>
@@ -9,13 +7,16 @@ namespace {
     // Block-spawn tuning (see docs/reference/blockFrequency.txt): a filled
     // cell takes value 2*score with this probability, otherwise `score`.
     constexpr int TWO_X_PERCENT = 20;
-    // Block-break shard burst.
-    constexpr int PARTICLE_COUNT = 12;
-    constexpr double PARTICLE_DRAG = 2.0; // velocity damping per second
+    // Block-break shard burst (view units / seconds of sim time).
+    constexpr int    PARTICLE_COUNT      = 12;
+    constexpr double PARTICLE_DRAG       = 2.0;   // velocity damping per second
+    constexpr double PARTICLE_SPEED_MIN  = 0.6,  PARTICLE_SPEED_RANGE = 1.0;
+    constexpr double PARTICLE_LIFE_MIN   = 1.2,  PARTICLE_LIFE_RANGE  = 1.0;
+    constexpr double PARTICLE_SIZE_MIN   = 0.05, PARTICLE_SIZE_RANGE  = 0.025;
 }
 
-Game::Game(const Vec2D<int>& gridDim, double blockWidth, double ballRadius, const Vec2D<double>& ballStartPos)
-    : gridDim(gridDim), blockWidth(blockWidth), ballRadius(ballRadius), ballStartPos(ballStartPos), blocks(gridDim.x * gridDim.y)
+Game::Game(const Vec2D<int>& gridDim_, double blockWidth_, double ballRadius_, const Vec2D<double>& ballStartPos_)
+    : gridDim(gridDim_), blockWidth(blockWidth_), ballRadius(ballRadius_), ballStartPos(ballStartPos_), blocks(gridDim_.x * gridDim_.y)
 {
     // seed the RNG once
     rng.seed(std::random_device{}());
@@ -158,7 +159,7 @@ void Game::update(double dt) {
     // Process pending spawns: decrement timers and spawn balls whose timer reached zero
     if (!pendingSpawns.empty()) {
         for (double &t : pendingSpawns) t -= dt;
-        // spawn in order; when a spawn timer <= 0, create a Ball at time 0
+        // spawn in order; when a spawn timer <= 0, create a Ball back-dated by the sub-frame stagger
         while (!pendingSpawns.empty() && pendingSpawns.front() <= 0.0) {
             // New balls start on the current spawnPath (updated when branching occurs)
             const Path* p0 = spawnPath ? spawnPath : (paths.empty() ? &currentPath : paths.front().get());
@@ -203,7 +204,8 @@ void Game::update(double dt) {
             double advance = nextT - b.time;
             if (advance < 0.0) advance = 0.0; // guard against FP issues
             if (advance > 0.0) {
-                // This step should cross exactly one new collision (the next one)
+                // Advance to the next collision's time; step() crosses it (and any collision sharing
+                // that exact time -- only the last of such a pair is processed below)
                 (void)b.step(advance);
             } else {
                 // If already exactly at collision time, bump index manually
@@ -385,13 +387,11 @@ void Game::emitBlockBreakParticles(const Vec2D<int>& blockGridPos) {
     Vec2D<double> center{ static_cast<double>(blockGridPos.x) + 0.5, static_cast<double>(blockGridPos.y) + 0.5 };
     // Emit a few shards in random directions
     for (int i = 0; i < PARTICLE_COUNT; ++i) {
-        double ang = randUnit() * 2.0 * PI;
-        // Much slower shards
-        double speed = 0.6 + 1.0 * randUnit();
+        double ang = randUnit() * 2.0 * NEB_PI;
+        double speed = PARTICLE_SPEED_MIN + PARTICLE_SPEED_RANGE * randUnit();
         Vec2D<double> vel{ std::cos(ang) * speed, std::sin(ang) * speed };
-        double life = 1.2 + 1.0 * randUnit();
-        // Much smaller squares
-        double size = 0.05 + 0.025 * randUnit(); // in world units
+        double life = PARTICLE_LIFE_MIN + PARTICLE_LIFE_RANGE * randUnit();
+        double size = PARTICLE_SIZE_MIN + PARTICLE_SIZE_RANGE * randUnit(); // in world units
         particles.push_back(Particle{ center, vel, life, life, size });
     }
 }

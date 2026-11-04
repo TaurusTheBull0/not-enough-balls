@@ -1,5 +1,6 @@
 #pragma once
 #include "Vec2D.h"
+#include <vector>
 
 // ---------------------------------------------------------------------------
 // Physics / path model
@@ -59,7 +60,10 @@ bool firstBlockHit(
 );
 
 // Path/tracing API
-#include <vector>
+// Cap on the collisions one trace may record: a near-horizontal trajectory can bounce between the
+// side walls thousands of times before it reaches the floor.
+inline constexpr int MAX_PATH_BOUNCES = 100000;
+
 struct Path {
     Vec2D<double> startPos;
     Vec2D<double> startDir;

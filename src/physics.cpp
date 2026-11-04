@@ -1,15 +1,9 @@
 #include <cmath>
-#include <utility>
 #include <vector>
 #include <limits>
-#include <set>
+#include <algorithm>
 #include "Vec2D.h"
 #include "physics.h"
-#include <algorithm>
-
-
-// Helper sign function
-inline int sign(double x) { return (x > 0) - (x < 0); }
 
 // Symbol legend (kept terse to match the math derivation and the Python
 // prototype in docs/reference/collision_prototype.py):
@@ -156,6 +150,8 @@ bool ballBlockCollision(
         double left_x = C.x - w / 2 - r;
         double bottom_y = C.y + w / 2 + r;
         double right_x = C.x + w / 2 + r;
+        // (Face names follow the prototype's y-DOWN frame: `top_y` is the y-minus face, i.e. the
+        //  BOTTOM face in the game's y-up grid, and `bottom_y` is the top face.)
         if (P.y < top_y) {  // e1 is not backface
             double x = P.x + (top_y - P.y) / m;
             if (std::abs(x - C.x) < w / 2) {  // e1 collision
@@ -167,7 +163,7 @@ bool ballBlockCollision(
         }
         if (P.x < left_x) {  // e2 is not backface
             double y = P.y + (left_x - P.x) * m;
-            if (std::abs(y - C.y) < w / 2) {  // e4 collision
+            if (std::abs(y - C.y) < w / 2) {  // e2 collision
                 hitPos = Vec2D<double>(left_x, y);
                 hitDir = Vec2D<double>(-U.x, U.y);
                 hitTime = std::hypot(hitPos.x - P.x, hitPos.y - P.y);
@@ -193,10 +189,6 @@ bool ballBlockCollision(
             }
         }
         // Check Corners
-        bool c1_checked = false;
-        bool c2_checked = false;
-        bool c3_checked = false;
-        bool c4_checked = false;
         // Reflect off a rounded corner by intersecting the shot RAY with the circle
         // of radius r about the corner, parameterised by distance t along the unit
         // direction U:  |(P - corner) + t*U|^2 = r^2  =>
@@ -214,7 +206,7 @@ bool ballBlockCollision(
         // and (b) used an unguarded sqrt(r*r - a*a) that could go NaN on grazing
         // hits. Working in distance space has no m = U.y/U.x blow-up and no
         // corner-arc sqrt at all.
-        auto check_corner = [&](double bx, double by, bool /*invert*/, bool& checked) -> bool {
+        auto check_corner = [&](double bx, double by) -> bool {
             Vec2D<double> D(P.x - bx, P.y - by);
             double dDotU = D.x*U.x + D.y*U.y;
             double d2 = D.x*D.x + D.y*D.y;
@@ -239,26 +231,28 @@ bool ballBlockCollision(
             hitPos = contact;
             hitDir = Vec2D<double>(U.x - 2.0*uDotN*n.x, U.y - 2.0*uDotN*n.y);
             hitTime = std::hypot(hitPos.x - P.x, hitPos.y - P.y);
-            checked = true;
             return true;
         };
+        // The quadrant the ball sits in names the corner it can reach first; the fallbacks below then
+        // test the corners a ray from the expanded band beside a face can still clip. (A corner that
+        // misses in the priority pass is simply re-tested; check_corner is pure.)
         if (P.y <= C.y - w/2 && P.x >= C.x + w/2) { // c1
-            if (check_corner(C.x + w/2, C.y - w/2, false, c1_checked)) return true;
+            if (check_corner(C.x + w/2, C.y - w/2)) return true;
         }
         if (P.y <= C.y - w/2 && P.x <= C.x - w/2) { // c2
-            if (check_corner(C.x - w/2, C.y - w/2, false, c2_checked)) return true;
+            if (check_corner(C.x - w/2, C.y - w/2)) return true;
         }
         if (P.y >= C.y + w/2 && P.x <= C.x - w/2) { // c3
-            if (check_corner(C.x - w/2, C.y + w/2, true, c3_checked)) return true;
+            if (check_corner(C.x - w/2, C.y + w/2)) return true;
         }
         if (P.y >= C.y + w/2 && P.x >= C.x + w/2) { // c4
-            if (check_corner(C.x + w/2, C.y + w/2, true, c4_checked)) return true;
+            if (check_corner(C.x + w/2, C.y + w/2)) return true;
         }
         // Fallback corner checks
-        if (!c1_checked && (P.y < C.y - w/2 - r || P.x > C.x + w/2 + r)) { if (check_corner(C.x + w/2, C.y - w/2, false, c1_checked)) return true; }
-        if (!c2_checked && (P.y < C.y - w/2 - r || P.x < C.x - w/2 - r)) { if (check_corner(C.x - w/2, C.y - w/2, false, c2_checked)) return true; }
-        if (!c3_checked && (P.y > C.y + w/2 + r || P.x < C.x - w/2 - r)) { if (check_corner(C.x - w/2, C.y + w/2, true, c3_checked)) return true; }
-        if (!c4_checked && (P.y > C.y + w/2 + r || P.x > C.x + w/2 + r)) { if (check_corner(C.x + w/2, C.y + w/2, true, c4_checked)) return true; }
+        if (P.y < C.y - w/2 - r || P.x > C.x + w/2 + r) { if (check_corner(C.x + w/2, C.y - w/2)) return true; }
+        if (P.y < C.y - w/2 - r || P.x < C.x - w/2 - r) { if (check_corner(C.x - w/2, C.y - w/2)) return true; }
+        if (P.y > C.y + w/2 + r || P.x < C.x - w/2 - r) { if (check_corner(C.x - w/2, C.y + w/2)) return true; }
+        if (P.y > C.y + w/2 + r || P.x > C.x + w/2 + r) { if (check_corner(C.x + w/2, C.y + w/2)) return true; }
     }
     return false;
 }
@@ -410,24 +404,13 @@ bool firstBlockHit(
         }
 
         if (found) {
-            // If the best block hit is sooner than the earliest wall hit, return it.
-            if (bestT <= tWallHit) {
-                outCollision.pos = bestPos;
-                outCollision.dir = bestDir;
-                outCollision.time = bestT;
-                outCollision.block.x = bestCx;
-                outCollision.block.y = bestCy;
-                return true;
-            } else {
-                // Otherwise return the precomputed wall hit.
-                double len = std::hypot(wallHitDir.x, wallHitDir.y);
-                if (len != 0.0) { wallHitDir.x /= len; wallHitDir.y /= len; }
-                outCollision.pos = wallHitPos;
-                outCollision.dir = wallHitDir;
-                outCollision.time = tWallHit;
-                outCollision.block = Vec2D<int>(-1, wallHitId);
-                return true;
-            }
+            // Every accepted candidate passed hitT < tWallHit, so the block hit precedes the wall.
+            outCollision.pos = bestPos;
+            outCollision.dir = bestDir;
+            outCollision.time = bestT;
+            outCollision.block.x = bestCx;
+            outCollision.block.y = bestCy;
+            return true;
         }
 
         // Advance DDA
@@ -443,6 +426,9 @@ bool firstBlockHit(
     // If we exhausted the grid search without returning a block hit, but we
     // precomputed a wall intersection earlier, return the wall hit now.
     if (wallHitId != -1 && tWallHit < std::numeric_limits<double>::infinity()) {
+        // wallHitDir reflects the normalized U, so this is a unit vector up to rounding; the
+        // re-normalization only moves the last bits -- but those bits are part of the engine's
+        // reference behavior (corner bounces amplify them), so it stays.
         double len = std::hypot(wallHitDir.x, wallHitDir.y);
         if (len != 0.0) { wallHitDir.x /= len; wallHitDir.y /= len; }
         outCollision.pos = wallHitPos;

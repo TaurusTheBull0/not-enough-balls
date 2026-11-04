@@ -112,11 +112,13 @@ int main() {
         expectRgb("aimDots",       p.aimDots,       g(255));
         expectRgb("particle",      p.particle,      Rgb8{ 240, 192, 80, 255 });
         expectRgb("danger",        p.danger,        Rgb8{ 240, 120, 120, 255 });
+        expectRgb("trajectory",    p.trajectory,    Rgb8{ 90, 220, 240, 255 }); // the old Debug-overlay literal
 
         // light + mid backgrounds: the scale flips / the icon falls back to the ink
         Theme light = D; light.background = { 235, 235, 235 };
         const Palette pl = resolvePalette(light);
         expectRgb("light.text", pl.text, g(0));
+        expectRgb("light.trajectory", pl.trajectory, Rgb8{ 0, 110, 130, 255 });
         check(pl.btn.r < 235 && pl.btn.r > 150, "light.btn is a darker cream, got " + rgbStr(pl.btn));
         expectRgb("light.icon", pl.icon, g(123));
         check(pl.shadow.a == 60, "light.shadow is faint");
@@ -245,7 +247,8 @@ int main() {
         check(slugify("Default") == "default", "slugify Default");
         check(slugify("  Ocean  Blue 2 ") == "ocean-blue-2", "slugify collapses runs: " + slugify("  Ocean  Blue 2 "));
         check(isValidSlug("ocean-blue-2") && !isValidSlug("-x") && !isValidSlug("Ocean") && !isValidSlug(""), "isValidSlug");
-        std::vector<ThemeEntry> ex = { { "default", D, true } };
+        ThemeEntry dflt; dflt.id = "default"; dflt.theme = D; dflt.builtin = true;
+        std::vector<ThemeEntry> ex{ dflt };
         check(uniqueSlug("default", ex) == "default-2", "uniqueSlug avoids the built-in id");
         check(uniqueSlug("x", ex) == "x", "uniqueSlug passes free ids");
         Theme t1 = D; t1.name = "Theme 1";

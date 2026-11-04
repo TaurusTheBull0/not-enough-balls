@@ -13,19 +13,7 @@ struct Ball {
     Ball() = default;
     Ball(const Path* p, double t = 0.0) : path(p), time(t), lastCollisionIndex(-1) {}
 
-    // Efficiently set lastCollisionIndex for the current time by scanning forward
-    // starting from the current lastCollisionIndex (safe if lastCollisionIndex == -1).
-    void refreshLastCollisionIndex() {
-        if (!path) { lastCollisionIndex = -1; return; }
-        const auto &colls = path->collisions;
-        int idx = lastCollisionIndex;
-        if (idx < -1) idx = -1;
-        // advance until the next collision has time > current time
-        while (idx + 1 < static_cast<int>(colls.size()) && colls[idx+1].time <= time) ++idx;
-        lastCollisionIndex = idx;
-    }
-
-    // Step the ball forward by dt (dt must be non-negative).
+    // Step the ball forward by dt (a non-positive dt only moves `time`; no collision is crossed).
     // Returns the integer block coordinate of the first NEW collision crossed during this step.
     // If no collision was crossed, returns Vec2D<int>(INT_MIN, INT_MIN).
     // Note: a wall collision is encoded as block.x == -1 in the Collision.block field;

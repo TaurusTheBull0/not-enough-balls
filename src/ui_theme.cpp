@@ -7,7 +7,7 @@
 // colors — and its preview scene is a collapsing header: pinned at 3/4 of the live board size,
 // shrinking to a mini board as the list scrolls so it stays visible while tuning.
 //
-// Icons: every hub/editor control prefers its PNG (Assets.importIcon/grid/list/edit/duplicate/reset)
+// Icons: every hub/editor control prefers its PNG (Assets.importIcon/grid/list/edit/copy/reset)
 // and falls back to a labeled text button while the art is absent (texture id == 0).
 #include "ui_internal.h"
 #include "game.h"
@@ -75,7 +75,7 @@ int ctlWidth(const Texture2D& tex, int iconSize, const char* label, double ppu) 
 // A color ramp as N-1 horizontal gradient segments — the GPU's linear interpolation equals
 // rampColorAt up to rounding, so the bar shows exactly what blocks will get.
 void drawRampBar(Rectangle r, const std::vector<Rgb8>& stops) {
-    if (stops.empty())     { DrawRectangleRec(r, MAGENTA); return; }
+    if (stops.empty())     return;   // parseTheme guarantees >= THEME_MIN_STOPS; nothing to draw otherwise
     if (stops.size() == 1) { DrawRectangleRec(r, rl(stops[0])); return; }
     const int N = (int)stops.size();
     for (int i = 0; i < N - 1; ++i) {
@@ -100,9 +100,8 @@ void drawSceneBand(Renderer& ren, const Theme& th, const Palette& pal, Rectangle
     const Vec2D<int> winDim(sw, sh);
     const double mL = tx, mT = ty, mR = sw - tx - boardW, mB = sh - ty - boardH;
     auto v2w = viewToWindow(winDim, cfg.gridDim, mL, mR, mT, mB);
-    auto w2v = windowToView(winDim, cfg.gridDim, mL, mR, mT, mB);
     ren.setTheme(th, pal);
-    ren.setTransforms(v2w, w2v, ppuS, mL, mR, mT, mB);
+    ren.setTransforms(v2w, ppuS);
     ren.renderReplay();
     // score, centered in the band above the board (Renderer::drawScore's look, scene-relative)
     char st[16];
@@ -127,7 +126,7 @@ Rgb8& targetColor(App& app, int target) {
         case 2:  return app.editTheme.accent;
         default: {
             std::vector<Rgb8>& b = app.editTheme.blocks;
-            if (b.empty()) b.push_back(Rgb8{ 255, 0, 255 });
+            if (b.empty()) b.push_back(defaultTheme().blocks.front());   // unreachable: >= THEME_MIN_STOPS
             app.editSelectedStop = std::clamp(app.editSelectedStop, 0, (int)b.size() - 1);
             return b[(size_t)app.editSelectedStop];
         }
@@ -156,7 +155,6 @@ void focusField(App& app, App::EditField f, int target, const std::string& initi
     app.editFocus = f;
     app.editFocusTarget = target;
     app.editBuf = initial;
-    app.editBufOriginal = initial;
 #if defined(PLATFORM_ANDROID)
     ShowSoftKeyboard();
 #endif
@@ -180,7 +178,6 @@ void blurField(App& app, bool commit) {
     app.editFocus = App::EditField::None;
     app.editFocusTarget = -2;
     app.editBuf.clear();
-    app.editBufOriginal.clear();
 #if defined(PLATFORM_ANDROID)
     HideSoftKeyboard();
 #endif
@@ -265,7 +262,9 @@ void drawPicker(App& app, int target, const PickerRects& r, bool hexFocused, int
     DrawRectangleGradientEx(r.sv, WHITE, WHITE, hue, hue);
     DrawRectangleGradientEx(r.sv, Color{ 0, 0, 0, 0 }, Color{ 0, 0, 0, 255 }, Color{ 0, 0, 0, 255 }, Color{ 0, 0, 0, 0 });
     DrawRectangleLinesEx(r.sv, 1.0f, P.rule);
-    // hue bar: six vertical segments R->Y->G->C->B->M->R
+    // hue bar: six vertical segments R->Y->G->C->B->M->R. The picker's spectrum, its white/black
+    // SV layers and its black/white cursor rings are fixed by definition -- the one deliberate
+    // exception to "every color is a palette role".
     static const Color HUES[7] = { { 255,0,0,255 }, { 255,255,0,255 }, { 0,255,0,255 }, { 0,255,255,255 },
                                    { 0,0,255,255 }, { 255,0,255,255 }, { 255,0,0,255 } };
     for (int i = 0; i < 6; ++i) {
@@ -384,7 +383,7 @@ void drawCustomization(App& app, Config& cfg, const Assets& assets, const Layout
     // The system file picker hands its file over by dropping it at cfg.importDropPath
     // (NativeLoader.importDocument writes "<path>.part" and renames, so the name appearing means the
     // file is complete). Polled whenever the hub is open rather than gated on a "picker is open"
-    // flag: a cancelled pick simply leaves nothing behind, and a slow one is still collected.
+    // flag: a canceled pick simply leaves nothing behind, and a slow one is still collected.
     {
         std::error_code ec;
         if (std::filesystem::exists(cfg.importDropPath, ec)) {

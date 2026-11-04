@@ -9,6 +9,11 @@ CXX="${CXX:-g++}"
 FLAGS="-std=c++17 -O2 -Wall -Wextra -Isrc"
 mkdir -p build
 
+echo "== raylib boundary (every module that must compile without raylib)"
+$CXX -std=c++17 -fsyntax-only -Wall -Wextra -Isrc \
+    src/settings.cpp src/export_log.cpp src/game_log.cpp src/theme.cpp src/gameplay.cpp \
+    src/game.cpp src/physics.cpp src/app.cpp
+
 echo "== physics_audit"
 $CXX $FLAGS src/physics.cpp src/game_log.cpp tests/physics_audit.cpp -o build/physics_audit
 build/physics_audit --unit

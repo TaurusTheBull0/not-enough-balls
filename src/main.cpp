@@ -2,7 +2,7 @@
 extern "C" __declspec(dllimport) int __stdcall FreeConsole(void);
 #endif
 #include <raylib.h>
-#include "app.h"        // included after raylib so its #undef PI wins
+#include "app.h"        // Config / App / Layout / FrameInput
 #include "renderer.h"   // main drives Renderer directly (app.renderer->...)
 #include "gameplay.h"
 #include "settings.h"   // loadSettings over the Config defaults at startup
@@ -17,11 +17,12 @@ extern "C" __declspec(dllimport) int __stdcall FreeConsole(void);
 #endif
 
 // Entry point + per-frame dispatch loop. Everything substantive lives in the modules:
-//   app.*       config / session state / layout / restore + new-game lifecycle
-//   game_log.*  JSON save/restore
-//   gameplay.*  aiming, sprint/fast-forward stepping, game-over, round logging
-//   renderer.*  the board drawing
-//   ui.*        menus, modals, Game Over screen, HUD buttons (the "chrome")
+//   app.*         config / session state / layout / restore + new-game / replay / debug / editor lifecycles
+//   game_log.*    JSON save/restore + the history store;  export_log.*  standalone exports/imports
+//   settings.*    player settings persistence;            theme.*       color themes + the palette
+//   gameplay.*    aiming, sprint/fast-forward stepping, game-over, round logging
+//   renderer.*    the board drawing;                       sound.*       cues + the burst limiter
+//   ui.* / ui_theme.cpp   every screen's immediate-mode chrome
 
 int main()
 {
@@ -63,8 +64,8 @@ int main()
 
     // Resolve the writable data directory and ensure it exists BEFORE any save I/O. On desktop this is
     // the repo-relative "data/" (behavior unchanged). On Android, the save files are written with plain
-    // std::ofstream (which bypasses raylib's asset manager and hits the real filesystem), so the four
-    // paths must point at the app-private internal storage -- the only writable location -- which
+    // std::ofstream (which bypasses raylib's asset manager and hits the real filesystem), so every save
+    // path must point at the app-private internal storage -- the only writable location -- which
     // Raymob's GetAndroidApp() exposes. Creating the directory is essential: game_log's writes silently
     // no-op if it is missing, so saves would vanish without it.
     {
@@ -120,10 +121,7 @@ int main()
             in.mouseLeftPressed = IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
             in.mouseLeftDown = IsMouseButtonDown(MOUSE_BUTTON_LEFT);
             in.mouseLeftReleased = IsMouseButtonReleased(MOUSE_BUTTON_LEFT);
-            in.keyEnterPressed = IsKeyPressed(KEY_ENTER);
-            in.keyEscapePressed = IsKeyPressed(KEY_ESCAPE);
             in.dt = static_cast<double>(GetFrameTime());
-            in.windowMinimized = IsWindowMinimized();
         }
 
         // Round / simulation control (in-game only)
@@ -150,7 +148,7 @@ int main()
 
         // Board (Renderer owns all in-grid drawing)
         if (app.screen == Screen::InGame && app.game && app.renderer) {
-            app.renderer->setTransforms(lo.viewToWin, lo.winToView, lo.pxPerUnit, lo.marginLeft, lo.marginRight, lo.marginTop, lo.marginBottom);
+            app.renderer->setTransforms(lo.viewToWin, lo.pxPerUnit);
             app.renderer->updateAimState(app.isAiming, app.aimAnchor, in.mouseView, app.ballDir);
             app.renderer->render();
         }
@@ -158,7 +156,7 @@ int main()
         // Replay: a separate seeded Game/Renderer drawn as a static frame (blocks + ball + aim ray)
         if (app.screen == Screen::Replay && app.replayGame && app.replayRenderer) {
             if (app.replayNeedsApply) { applyReplayRound(app); app.replayNeedsApply = false; }
-            app.replayRenderer->setTransforms(lo.viewToWin, lo.winToView, lo.pxPerUnit, lo.marginLeft, lo.marginRight, lo.marginTop, lo.marginBottom);
+            app.replayRenderer->setTransforms(lo.viewToWin, lo.pxPerUnit);
             app.replayRenderer->renderReplay();
         }
 
@@ -168,10 +166,10 @@ int main()
             if (app.debugNeedsApply) { applyDebugRound(app, cfg); app.debugNeedsApply = false; }
             stepDebug(app, cfg, in.dt);
             sound::playGameEvents(app.debugGame->drainSoundEvents()); // Debug play sounds like real play
-            app.debugRenderer->setTransforms(lo.viewToWin, lo.winToView, lo.pxPerUnit, lo.marginLeft, lo.marginRight, lo.marginTop, lo.marginBottom);
+            app.debugRenderer->setTransforms(lo.viewToWin, lo.pxPerUnit);
             if (app.debugVolleyLive) app.debugRenderer->render(/*drawScoreText=*/false);
             else                     app.debugRenderer->renderReplay();
-            app.debugRenderer->drawTrajectory(app.debugTrajectory, Color{ 90, 220, 240, 200 }, 2.0f);
+            app.debugRenderer->drawTrajectory(app.debugTrajectory, 2.0f);
         }
 
         // Chrome: each self-guards on app.screen. Order preserved from the original loop, with

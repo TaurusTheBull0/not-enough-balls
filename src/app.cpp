@@ -1,6 +1,6 @@
 #include "app.h"
 #include "game.h"
-#include "renderer.h"   // pulls <raylib.h>; this TU is therefore not raylib-free
+#include "renderer.h"   // raylib-free header (renderer.cpp owns the raylib include), so this TU is raylib-free too
 #include "game_log.h"
 #include "export_log.h" // auto-export of the record finalized when New Game replaces a live run
 #include "settings.h"   // saveSettings: setActiveTheme persists the theme choice
@@ -288,7 +288,7 @@ void applyDebugRound(App& app, const Config& cfg) {
     bool hasShot = !(rr.firedDir.x == 0.0 && rr.firedDir.y == 0.0);
     if (hasShot) {
         app.debugTrajectory = computeBallPath(rr.firedPos, rr.firedDir, g.getBallRadius(),
-                                              g.getBlocks().data(), g.getGridDim(), g.getBlockWidth(), 100000);
+                                              g.getBlocks().data(), g.getGridDim(), g.getBlockWidth(), MAX_PATH_BOUNCES);
     } else {
         app.debugTrajectory = Path{};
     }
@@ -368,7 +368,7 @@ void seedPreviewScene(Game& g, Renderer& r, const Config& cfg) {
 
     // Aim ray along a random legal upward direction (comfortably inside the min-angle guard), via
     // the replay trick: a pull of length 1 (>= aimMinPull) opposite the direction.
-    std::uniform_real_distribution<double> angle(cfg.aimMinAngle + 0.15, PI - cfg.aimMinAngle - 0.15);
+    std::uniform_real_distribution<double> angle(cfg.aimMinAngle + 0.15, NEB_PI - cfg.aimMinAngle - 0.15);
     const double a = angle(rng);
     const Vec2D<double> dir(std::cos(a), std::sin(a));
     r.updateAimState(true, cfg.ballStart, cfg.ballStart - dir, dir);
@@ -405,7 +405,6 @@ void openThemeEditor(App& app, const Config& cfg, const Theme& src, const std::s
     app.editFocus         = App::EditField::None;
     app.editFocusTarget   = -2;
     app.editBuf.clear();
-    app.editBufOriginal.clear();
     app.pressedEditBack = false;
     app.pressedEditSave = false;
     app.confirmDiscardEdit = false;

@@ -1,7 +1,7 @@
 #pragma once
 
 #include <cmath>
-#include <functional>
+#include <algorithm>
 #include "Vec2D.h"
 
 

@@ -3,11 +3,11 @@
 #include "game.h"
 #include "theme.h"
 #include <functional>
-#include <raylib.h>
 
-// Renderer is responsible for all drawing code previously in main.cpp.
-// It holds a reference to the Game state and uses externally-provided
-// transform lambdas to convert between view and window coordinates.
+// Renderer owns every in-grid drawing call (blocks, balls, aim indicator, score, particles, the
+// replay frame and the Debug trajectory overlay). It holds a reference to the Game state and uses an
+// externally-provided transform to map view units to window pixels. This header is raylib-free;
+// renderer.cpp owns the raylib include.
 class Renderer {
 public:
     // `theme`/`pal` are the color sources (block ramp + ramp mode from the theme; ball/aim/particle/
@@ -18,14 +18,8 @@ public:
     // Renderer, re-themed per card). The referents must outlive the next draw call.
     void setTheme(const Theme& t, const Palette& p) { theme = &t; pal = &p; }
 
-    // Provide transforms and layout info from main
-    void setTransforms(std::function<Vec2D<int>(const Vec2D<double>&)> viewToWin,
-                       std::function<Vec2D<double>(const Vec2D<int>&)> winToView,
-                       double pxPerUnit,
-                       double marginLeft,
-                       double marginRight,
-                       double marginTop,
-                       double marginBottom);
+    // The view->window transform + scale for this frame (from Layout, or a scaled preview band).
+    void setTransforms(std::function<Vec2D<int>(const Vec2D<double>&)> viewToWin, double pxPerUnit);
 
     // Update any input-driven renderer state (aiming)
     void updateAimState(bool isAiming, const Vec2D<double>& aimAnchor, const Vec2D<double>& mouseView, const Vec2D<double>& ballDir);
@@ -41,8 +35,8 @@ public:
     void renderReplay();
 
     // Draw a computed trajectory as a polyline (startPos -> each Collision impact) with a dot at
-    // each impact, in the current view->window transform. Used by the Debug page's path overlay.
-    void drawTrajectory(const Path& path, Color color, float thickness);
+    // each impact, in the palette's `trajectory` role. Used by the Debug page's path overlay.
+    void drawTrajectory(const Path& path, float thickness);
 
     // Set constraints coming from main (min pull / min angle)
     void setAimConstraints(double minPull, double minAngle) { aimMinPull = minPull; aimMinAngle = minAngle; }
@@ -50,9 +44,7 @@ public:
 private:
     Game &game;
     std::function<Vec2D<int>(const Vec2D<double>&)> viewToWin;
-    std::function<Vec2D<double>(const Vec2D<int>&)> winToView;
     double pxPerUnit = 1.0;
-    double marginLeft = 0.0, marginRight = 0.0, marginTop = 0.0, marginBottom = 0.0;
 
     // Aim state
     bool isAiming = false;

@@ -32,7 +32,6 @@ inline constexpr int    THEME_MAX_STOPS       = 16;
 inline constexpr int    THEME_NAME_MAX        = 24;   // characters; printable ASCII minus `"` and `\`
 inline constexpr int    THEME_CLASSIC_MIN     = 10;
 inline constexpr int    THEME_CLASSIC_MAX     = 500;
-inline constexpr int    THEME_CLASSIC_STEP    = 10;
 inline constexpr int    THEME_CLASSIC_DEFAULT = 70;
 inline constexpr double RELATIVE_SCALE_BASE   = 50.0; // the Relative formula's soft "expected max"
 inline constexpr const char* DEFAULT_THEME_ID = "default"; // reserved id of the built-in theme
@@ -64,7 +63,8 @@ template<class C> struct PaletteT {
     // accentInk = the ink that reads ON the accent (a filled accent chip's label/icon).
     C accent, accentInk, icon, iconPressed, iconDisabled, iconAccent, iconMuted, iconSecondary, iconExport;
     // board. blockText is ONE ink for the whole ramp (never flips per block; see rampInk).
-    C ball, aimDots, particle, danger, blockText;
+    // trajectory is the Debug page's computed-path overlay: a fixed diagnostic cyan/teal by ink polarity.
+    C ball, aimDots, particle, danger, blockText, trajectory;
 };
 using Palette = PaletteT<Rgb8>;
 

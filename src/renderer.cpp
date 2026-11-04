@@ -2,8 +2,8 @@
 #include <raylib.h>
 #include "theme_rl.h"   // rl(): Rgb8 -> Color; blockColor comes from theme.h
 #include <string>
-#include "coordinate_transform.h"
 #include <algorithm>
+#include <utility>
 #include <cmath>
 
 namespace {
@@ -11,6 +11,8 @@ namespace {
     //  byte-identical to the GRADIENT/colorForBlock code that used to sit here — see tests/theme_audit.)
     // Aim-indicator dot radius in view units (see docs/reference/parameters.txt).
     constexpr double INDICATOR_DOT_RADIUS_UNITS = 0.11;
+    // The Debug page's trajectory overlay is translucent so the live balls stay visible under it.
+    constexpr unsigned char TRAJECTORY_ALPHA = 200;
 
     // Compute a font size for numeric text to fit inside a square cell of size cellPx with padding.
     // Behavior:
@@ -53,17 +55,9 @@ namespace {
 
 Renderer::Renderer(Game &g, const Theme& t, const Palette& p) : game(g), theme(&t), pal(&p) {}
 
-void Renderer::setTransforms(std::function<Vec2D<int>(const Vec2D<double>&)> vtow,
-                            std::function<Vec2D<double>(const Vec2D<int>&)> wtov,
-                            double pxPerUnit_,
-                            double marginLeft_, double marginRight_, double marginTop_, double marginBottom_) {
-    viewToWin = vtow;
-    winToView = wtov;
+void Renderer::setTransforms(std::function<Vec2D<int>(const Vec2D<double>&)> vtow, double pxPerUnit_) {
+    viewToWin = std::move(vtow);
     pxPerUnit = pxPerUnit_;
-    marginLeft = marginLeft_;
-    marginRight = marginRight_;
-    marginTop = marginTop_;
-    marginBottom = marginBottom_;
 }
 
 void Renderer::updateAimState(bool isAiming_, const Vec2D<double>& aimAnchor_, const Vec2D<double>& mouseView_, const Vec2D<double>& ballDir_) {
@@ -88,9 +82,11 @@ void Renderer::renderReplay() {
     drawAimIndicator();
 }
 
-void Renderer::drawTrajectory(const Path& path, Color color, float thickness) {
+void Renderer::drawTrajectory(const Path& path, float thickness) {
     // Polyline from the launch point through each reflected impact, plus a dot at each impact so
     // corner/edge hits are easy to spot. Empty path (unfired round) => nothing drawn.
+    Color color = rl(pal->trajectory);
+    color.a = TRAJECTORY_ALPHA;
     Vec2D<int> prev = viewToWin(path.startPos);
     for (const Collision& c : path.collisions) {
         Vec2D<int> cur = viewToWin(c.pos);

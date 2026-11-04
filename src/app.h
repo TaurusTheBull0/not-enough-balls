@@ -10,16 +10,10 @@
 #include <functional>
 #include <vector>
 #include <string>
-#include "Vec2D.h"   // may define a `PI` macro; neutralized just below
+#include "Vec2D.h"   // Vec2D + NEB_PI
 #include "game_log.h" // HistoryEntry + persistence API (raylib-free, like this header)
 #include "physics.h"  // Path (the Debug page stores a computed trajectory by value); raylib-free
 #include "theme.h"    // Theme / Palette / ThemeEntry: the active color theme lives in App; raylib-free
-
-// raylib also defines a `PI` macro; drop any macro PI so our value below is a real constant.
-#ifdef PI
-#undef PI
-#endif
-inline constexpr double PI = 3.14159265358979323846;
 
 class Game;
 class Renderer;
@@ -49,8 +43,9 @@ struct Config {
 
     // ── Player-tunable settings ─────────────────────────────────────────────────────────────────
     // Persisted in settingsPath via src/settings.{h,cpp}: loadSettings() overlays data/settings.json
-    // onto these defaults at startup, and the Settings screen (ui::drawSettings) mutates them live —
-    // the one writer besides setDataDir. The speed/sprint fields above (speedMultiplier, ffPerScore,
+    // onto these defaults at startup, and the Settings screen (ui::drawSettings) mutates them live;
+    // the other writers are setDataDir (paths), setActiveTheme (themeId) and the Customization hub's
+    // grid/list toggle (themesGridView). The speed/sprint fields above (speedMultiplier, ffPerScore,
     // sprintMaxIters, sprintUnlockSeconds) are settings too; the FF min/max clamps, sprintDtStep
     // (fidelity — see its comment), and every aiming/board/geometry value are deliberately NOT
     // settable (competitive integrity).
@@ -126,10 +121,7 @@ struct FrameInput {
     bool mouseLeftPressed = false;
     bool mouseLeftDown = false;
     bool mouseLeftReleased = false;
-    bool keyEnterPressed = false;
-    bool keyEscapePressed = false;
     double dt = 0.0;
-    bool windowMinimized = false;
 };
 
 // All mutable session/UI state (was the scattered locals in main()).
@@ -170,7 +162,6 @@ struct App {
     bool pressedBackInGame = false;
     int  pressedMainMenuIndex = -1;  // -1 when none
     int  pressedModalButton = 0;     // 0 none, 1 Cancel, 2 Start New
-    bool pressedBackSimple = false;
 
     // One-shot auto-replay after a restore
     bool          autoReplayPending = false;
@@ -303,7 +294,7 @@ struct App {
     enum class EditField { None, Name, Hex };
     EditField   editFocus = EditField::None;  // focused text field (desktop keyboard / Raymob soft keyboard)
     int         editFocusTarget = -2;         // Hex field: which picker target it edits
-    std::string editBuf, editBufOriginal;     // field buffer + the value ESC restores
+    std::string editBuf;                      // the focused field's buffer (ESC discards it)
     bool  pressedEditBack = false;
     bool  pressedEditSave = false;
     bool  confirmDiscardEdit = false;  bool confirmDiscardConsumeClick = false;

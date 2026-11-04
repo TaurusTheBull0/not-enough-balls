@@ -92,7 +92,7 @@ static int auditFile(const char* path) {
         }
         ++audited;
         Path p = computeBallPath(rr.firedPos, rr.firedDir, rec.ballRadius,
-                                 rr.blocks.data(), rec.gridDim, rec.blockWidth, 100000);
+                                 rr.blocks.data(), rec.gridDim, rec.blockWidth, MAX_PATH_BOUNCES);
 
         bool landed = !p.collisions.empty() &&
                       p.collisions.back().block.x == -1 && p.collisions.back().block.y == 3;

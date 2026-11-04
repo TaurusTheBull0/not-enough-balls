@@ -6,6 +6,7 @@
 #include <deque>
 #include <memory>
 #include <random>
+#include <algorithm>
 
 // Per-frame sound-event ledger (raylib-free, like everything in this header). launchBall/update
 // accumulate into it across however many update() calls one frame makes — the sprint busy-loop can
@@ -37,22 +38,19 @@ public:
     unsigned int getBlock(int gx, int gy) const;
     void setBlock(int gx, int gy, unsigned int value);
 
-    // Randomize blocks using same heuristic as original main (fill tail portion)
+    // Seed the initial board (constructor only): one shift-and-fill pass over the empty grid.
     void progressBlocks();
 
-    // Launch a volley of balls along the computed path using startPos stored in Game.
-    // ballCount: number of balls created
-    // spawnInterval: time between ball spawns (seconds)
-    // maxBounces: forwarded to computeBallPath
-    // Launch a volley of balls. Number of balls fired equals Game::score.
-    void launchBall(const Vec2D<double>& startDir, double spawnInterval = 1.0, int maxBounces = 100000);
+    // Launch a volley of `score` balls along startDir from the stored start position. spawnInterval
+    // is the sim-time gap between consecutive balls (1.0 = one path unit, since time == distance);
+    // maxBounces caps every trace of the volley.
+    void launchBall(const Vec2D<double>& startDir, double spawnInterval = 1.0, int maxBounces = MAX_PATH_BOUNCES);
 
     // Advance all active balls by dt; handle collisions (decrement blocks) and removal.
     void update(double dt);
 
-    // Access active balls and the last computed path
+    // Active balls and every live path branch (the engine-stats overlay counts the latter)
     const std::vector<Ball>& getActiveBalls() const { return activeBalls; }
-    const Path& getCurrentPath() const { return currentPath; }
     const std::vector<std::unique_ptr<Path>>& getPaths() const { return paths; }
 
     // Return-ball animation accessors
@@ -117,9 +115,9 @@ private:
     // Original start position at beginning of the volley (used to draw the original indicator)
     Vec2D<double> volleyOriginStartPos;
     // Current player score; number of balls fired per volley equals this value
-    int score = 1; // TEST: start new games at 100 (normally 1)
+    int score = 1; // balls per volley == base block health == fast-forward scale; starts at 1
     // Max bounces to use when computing paths (persist from last launch)
-    int maxBouncesForLaunch = 100000;
+    int maxBouncesForLaunch = MAX_PATH_BOUNCES;
 public:
     int getScore() const { return score; }
     void setScore(int s) { if (s >= 1) score = s; }

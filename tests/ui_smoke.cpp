@@ -3,9 +3,8 @@
 // writes screenshots (ui_smoke_<page>.png into the CWD — raylib's TakeScreenshot ignores directories),
 // so a change to the palette / hub / editor can be eyeballed without clicking through the game.
 //
-//   g++ -std=c++17 -O2 -Isrc $(ls src/*.cpp | grep -v '/main.cpp') tests/ui_smoke.cpp \
-//       $(pkg-config --cflags --libs raylib) -lGL -lm -lpthread -ldl -lrt -lX11 -o tests/ui_smoke
-//   tests/ui_smoke [scratchDataDir]     (run from the repo root so assets/ resolve)
+//   tests/run_all.sh --ui              (builds build/ui_smoke and runs it from the repo root)
+//   build/ui_smoke [scratchDataDir]    (the dir is wiped, so its name must contain "not_enough_balls_ui_smoke")
 #include <raylib.h>
 #include "app.h"
 #include "game.h"
@@ -115,7 +114,7 @@ int main(int argc, char** argv) {
     shot("ui_smoke_game_forest.png", [&](const Layout& lo) {
         ClearBackground(rl(app.pal.bgMargin));
         DrawRectangle(lo.gridX, lo.gridY, lo.gridW, lo.gridH, rl(app.pal.bg));
-        app.renderer->setTransforms(lo.viewToWin, lo.winToView, lo.pxPerUnit, lo.marginLeft, lo.marginRight, lo.marginTop, lo.marginBottom);
+        app.renderer->setTransforms(lo.viewToWin, lo.pxPerUnit);
         app.renderer->updateAimState(false, app.aimAnchor, app.aimAnchor, app.ballDir);
         app.renderer->render();
         ui::drawInGameBackButton(app, cfg, assets, lo);
