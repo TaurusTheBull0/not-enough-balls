@@ -87,8 +87,9 @@ struct Config {
 
     // Debug page source: a standalone export file (one full game record per line, see export_log.h)
     // that the desktop-only Debug screen loads and scrubs/plays through. Point it at any exported
-    // game, e.g. exports/not_enough_balls_game_<id>.json. Only read on desktop (the Debug screen is desktop-only).
-    std::string debugSourcePath = "exports/debug.json";
+    // game (exports/not_enough_balls_game_<id>.json); the default is a tracked regression fixture (game 4, the
+    // "round 7" corner-graze repro) so the page works from a fresh clone.
+    std::string debugSourcePath = "tests/fixtures/not_enough_balls_game_4.json";
 };
 
 // Per-frame derived layout (was main()'s transform-recompute block). raylib-free: the caller

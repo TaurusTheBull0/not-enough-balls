@@ -129,10 +129,11 @@ void applyThemeOrder(std::vector<ThemeEntry>& entries, const std::vector<std::st
 bool saveThemeOrder(const std::string& path, const std::vector<ThemeEntry>& entries);
 
 // ── Starter themes (shipped with the app) ───────────────────────────────────────────────────────
-// The themes a fresh install comes with. The files live in the repo's own theme folder
-// (data/themes/<file>) -- the single source of truth, edit them in the game like any other theme --
-// and build.sh mirrors exactly this list into assets/themes/ so they also reach the Android APK
-// (data/ is never synced). The id is the file stem.
+// The themes a fresh install comes with. Their files are tracked in the repo at assets/themes/<file>
+// (STARTER_THEME_ASSET_DIR; assets/ is the one content directory that also reaches the Android APK)
+// and are installed into the runtime store (Config::themesDir, data/themes/, never in git) on first
+// run, where they are ordinary editable, deletable themes. To change a shipped starter, edit it in the
+// game and copy the saved data/themes/<id>.json back over assets/themes/<id>.json. The id is the stem.
 // ORDER MATTERS: this is the order a fresh install sees them in the hub (seedStarterThemes appends
 // each installed id to the ordering file), so keep it as the shipped order, not alphabetical.
 inline constexpr const char* STARTER_THEME_FILES[] = {

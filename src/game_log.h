@@ -56,8 +56,7 @@ struct FinalizeResult {
 // `historyPath`, then remove `path`. No-ops (returning appended=false) if `path` is absent (so the
 // first-ever new game and the post-game-over New Game append nothing). If the history append fails,
 // `path` is left intact so the run is not lost. `finalScore` is supplied by the caller so this stays
-// Game-agnostic. Replaces the old per-game data/log/<epoch>.json archival; the live log vanishing
-// (now via remove, formerly via rename) is what stops a finished run being restored.
+// Game-agnostic. The live log vanishing is what stops a finished run from being restored.
 FinalizeResult finalizeAndAppendHistory(const char* path, const char* historyPath, const char* counterPath, int finalScore);
 
 // Wipe the whole history: removes the NDJSON store, the favorites file, AND the game-id counter, so

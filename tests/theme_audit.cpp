@@ -249,7 +249,8 @@ int main() {
         check(uniqueSlug("default", ex) == "default-2", "uniqueSlug avoids the built-in id");
         check(uniqueSlug("x", ex) == "x", "uniqueSlug passes free ids");
         Theme t1 = D; t1.name = "Theme 1";
-        ex.push_back({ "theme-1", t1, false });
+        ThemeEntry taken; taken.id = "theme-1"; taken.theme = t1; taken.builtin = false;
+        ex.push_back(taken);
         check(nextNewThemeName(ex) == "Theme 2", "nextNewThemeName skips taken names: " + nextNewThemeName(ex));
     }
 
@@ -302,6 +303,7 @@ int main() {
         std::vector<ThemeEntry> re2 = loadThemes(dir);
         applyThemeOrder(re2, loadThemeOrder(orderPath));
         check(re2.size() == 4 && re2[3].id == "newcomer", "an entry missing from the order file is appended");
+        std::filesystem::remove_all(dir, ecd);
     }
 
     // (g) starter themes: installed once per id, never re-added, never clobbering
@@ -319,9 +321,9 @@ int main() {
             check(std::find(ids.begin(), ids.end(), id) == ids.end(), "starter ids are unique: " + id);
             ids.push_back(id);
             std::error_code ecs;
-            if (std::filesystem::exists("data/themes", ecs))   // only meaningful from the repo root
-                check(std::filesystem::exists(std::string("data/themes/") + STARTER_THEME_FILES[i], ecs),
-                      std::string("data/themes/") + STARTER_THEME_FILES[i] + " exists (build.sh ships it)");
+            if (std::filesystem::exists(STARTER_THEME_ASSET_DIR, ecs))   // only meaningful from the repo root
+                check(std::filesystem::exists(std::string(STARTER_THEME_ASSET_DIR) + "/" + STARTER_THEME_FILES[i], ecs),
+                      std::string(STARTER_THEME_ASSET_DIR) + "/" + STARTER_THEME_FILES[i] + " exists (tracked, ships in the APK)");
         }
 
         const std::string sdir = dir + "/starters", spath = dir + "/seeded.txt";
@@ -369,8 +371,6 @@ int main() {
         Theme back;
         check(loadThemeById(cdir, ids[0], back) && back.name == "Mine", "the player's theme survived seeding");
         std::filesystem::remove_all(dir, ecd);
-        std::error_code ec;
-        std::filesystem::remove_all(dir, ec);
     }
 
     if (failures == 0) std::printf("theme_audit: all checks passed\n");

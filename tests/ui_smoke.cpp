@@ -22,6 +22,10 @@ int main(int argc, char** argv) {
     Config cfg;
     App app;
     const std::string dataDir = argc > 1 ? argv[1] : std::string("/tmp/not_enough_balls_ui_smoke");
+    if (dataDir.find("not_enough_balls_ui_smoke") == std::string::npos) {   // it is wiped below: refuse anything else
+        std::fprintf(stderr, "ui_smoke: refusing to wipe '%s' (the scratch dir name must contain 'not_enough_balls_ui_smoke')\n", dataDir.c_str());
+        return 2;
+    }
     std::error_code ec;
     std::filesystem::remove_all(dataDir, ec);
     std::filesystem::create_directories(dataDir, ec);

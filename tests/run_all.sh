@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Build + run every regression harness from the repo root. Binaries go to build/ (gitignored).
+#   tests/run_all.sh          # the raylib-free harnesses (physics unit + audits, theme audit)
+#   tests/run_all.sh --ui     # + the ui_smoke screenshot harness (needs raylib and a display)
+# Exit code 0 = everything clean.
+set -euo pipefail
+cd "$(dirname "$(readlink -f "$0")")/.."
+CXX="${CXX:-g++}"
+FLAGS="-std=c++17 -O2 -Wall -Wextra -Isrc"
+mkdir -p build
+
+echo "== physics_audit"
+$CXX $FLAGS src/physics.cpp src/game_log.cpp tests/physics_audit.cpp -o build/physics_audit
+build/physics_audit --unit
+build/physics_audit --audit tests/fixtures/*.json
+
+echo "== theme_audit"
+$CXX $FLAGS src/theme.cpp tests/theme_audit.cpp -o build/theme_audit
+build/theme_audit
+
+if [[ "${1:-}" == "--ui" ]]; then
+    echo "== ui_smoke (screenshots land in the CWD as ui_smoke_*.png)"
+    # shellcheck disable=SC2046
+    $CXX $FLAGS $(ls src/*.cpp | grep -v '/main.cpp') tests/ui_smoke.cpp \
+        $(pkg-config --cflags --libs raylib) -lGL -lm -lpthread -ldl -lrt -lX11 -o build/ui_smoke
+    build/ui_smoke /tmp/not_enough_balls_ui_smoke
+fi
+echo "all harnesses clean"
