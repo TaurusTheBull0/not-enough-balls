@@ -1,7 +1,7 @@
 # Architecture
 
 How the program is put together: modules, the raylib boundary, screens, persistence, themes, input,
-sound, and the Android port. The simulation itself is described in `PHYSICS.md`; the day-to-day
+sound, and the platform branches. The simulation itself is described in `PHYSICS.md`; the day-to-day
 rules for editing are in `AGENTS.md`.
 
 ## Modules
@@ -13,12 +13,12 @@ Everything lives flat in `src/`. Four layers:
 | Simulation core | `physics.h/.cpp`, `ball.h`, `game.h/.cpp`, `Vec2D.h`, `coordinate_transform.h` | analytic collision, the DDA broad phase, shared trajectories, the event-ordered volley loop, board progression |
 | Persistence and settings | `game_log.h/.cpp`, `export_log.h/.cpp`, `settings.h/.cpp`, `theme.h/.cpp`, `json_util.h` | hand-rolled JSON: the live run log, the history store, exports and imports, player settings, color themes and the derived palette |
 | Session and control | `app.h/.cpp`, `gameplay.h/.cpp`, `sound.h/.cpp`, `main.cpp` | `Config`; `App` (the session fields plus one state struct per screen, built from the reusable `ConfirmModal` and `Toast`); `Scene` (a `Game` and its `Renderer`, built by `makeScene`); `Layout`, `FrameInput`; the new-game / restore / replay / debug / editor lifecycles; aiming, speed control and round logging; sound cues; the per-frame dispatch loop |
-| Presentation | `renderer.h/.cpp`, `ui.h`, `ui_internal.h`, `ui_widgets.cpp`, `ui_menu.cpp`, `ui_history.cpp`, `ui_debug.cpp`, `ui_settings.cpp`, `ui_overlays.cpp`, `ui_hub.cpp`, `ui_editor.cpp`, `theme_rl.h` | the board drawing; the shared widgets and scroll engine; one file per screen of immediate-mode chrome |
+| Presentation | `renderer.h/.cpp`, `ui.h`, `ui_internal.h`, `ui_widgets.cpp`, `ui_menu.cpp`, `ui_history.cpp`, `ui_debug.cpp`, `ui_settings.cpp`, `ui_overlays.cpp`, `ui_hub.cpp`, `ui_editor.cpp`, `theme_rl.h`, `title_mark.h/.cpp` | the board drawing; the shared widgets and scroll engine; one file per screen of immediate-mode chrome; the menu title's outlines, rasterizer and animation |
 
 **The raylib boundary.** Only `main.cpp`, `renderer.cpp`, `sound.cpp` and the `ui_*.cpp` files
 include raylib (`ui.h` and `theme_rl.h` do so for `Texture2D` and `Color`). Everything in the first
-three layers, `app.cpp` included, compiles without it, and `tests/run_all.sh` enforces that with a
-syntax check. Input reaches the raylib-free modules through `FrameInput`, sampled once per frame in
+three layers, `app.cpp` included, compiles without it, as does `title_mark.cpp`, and
+`tests/run_all.sh` enforces that with a syntax check. Input reaches the raylib-free modules through `FrameInput`, sampled once per frame in
 `main.cpp`. The `Renderer` holds pointers to the active `Theme` and `Palette`, which are the first
 members of `App` so they outlive every renderer; a theme switch assigns them in place and every live
 renderer follows without a rebuild.
@@ -38,7 +38,7 @@ ThemeEditor }`. Flow: `MainMenu` to `InGame` to `GameOver` and back; the menu op
 `Customization` opens `ThemeEditor`.
 
 - **Main menu**: Resume, New Game (an inline confirm when a run exists), History, Customization,
-  Settings, plus Debug on desktop, under the `title.png` logo and the title text.
+  Settings, plus Debug on desktop, under the title mark (below).
 - **In game**: the board, the aim slingshot (press to anchor, drag opposite the shot, release to
   fire; a minimum pull and a minimum upward angle), the speed button in the top buffer cell
   (fast-forward, then sprint once it unlocks; left-handed mode mirrors it), the hamburger back to the
@@ -121,8 +121,32 @@ reserves two units of top and bottom margin and recomputes the scale every frame
 the UI is a fraction of `ppu`, so it is a fixed fraction of the screen width: a gap that looks fine in
 a desktop window can be sub-millimeter on a phone, and only a device catches that.
 
-## Android
+## The title mark
 
-The `PLATFORM_ANDROID` branches are written against the Raymob template. On Android the save paths are re-rooted under the app's internal storage
-(`Config::setDataDir`), export and import go through JNI to the Storage Access Framework (on the UI
-thread, no storage permission), and text fields poll Raymob's soft keyboard. 
+The menu title is two lines of lettering, "Not Enough" over a larger, lighter "Balls", whose ink
+starts and ends on the same edges. The o of "Not" and the o of "Enough" are balls. Every few seconds
+the second one bounces: it is thrown up past the cap line and falls back under constant gravity,
+trailed by copies of itself where it was a few hundredths of a second earlier (under it on the way
+up, over it on the way down, spread in proportion to its speed), and lands with a small rebound. The
+word "Balls" answers the landing: it swells by about a percent and eases back, while a dimmer band
+ripples outward through it from the point under the ball.
+
+There is no image file. `title_mark.cpp` holds the letter outlines as path data in a 1600 x 892
+reference frame, an exact-area rasterizer (signed-area accumulation, the method font rasterizers
+use), and the whole animation as pure functions of the menu clock (`poseAt`, `lowerInk`).
+`ui_menu.cpp` keeps three rasters on one pixel grid, built for the exact pixel height it draws and
+rebuilt on a window resize, so nothing is ever scaled: the upper line with the fixed ball; "Balls",
+rasterized again at each new scale while it swells and drawn as a strip of quads whose vertex alpha
+is the ripple; and the bouncing ball, drawn once per trail echo and once solid. The palette's text
+ink is the tint. The mark's ink is as wide as the button column. `tests/title_audit.cpp` checks the
+rasters against the design's measurements and the motion against its rules, and can dump the frames
+of a bounce as images.
+
+## Platform branches
+
+The scripts build for desktop Linux. The sources also carry `PLATFORM_ANDROID` branches, written
+against the Raymob template (they include its `raymob.h`); nothing in this repository builds them.
+Under that define the save paths are re-rooted under the app's internal storage
+(`Config::setDataDir`), export and import go through JNI to the Storage Access Framework (calling
+document-picker methods the host activity has to provide), text fields poll the template's soft
+keyboard, and the Debug page and the export-all row are compiled out.

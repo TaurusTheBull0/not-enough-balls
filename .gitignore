@@ -1,8 +1,9 @@
 # Not Enough Balls -- keep the repo to the project essentials.
 # Strategy: ignore everything at the repo root, then re-include the wanted paths.
-# NOTE: a NEW root-level file or directory (LICENSE, .github/, ...) is ignored until it gets a
-# re-include line below. data/ (runtime saves), exports/ (export outbox) and build/ (test
-# binaries) are deliberately NOT re-included.
+# NOTE: a NEW root-level file or directory (.github/, ...) is ignored until it gets a re-include
+# line below. Deliberately NOT re-included, so never tracked: data/ (runtime saves), exports/ (the
+# export outbox), build/ (test binaries), the built game, screenshots, and anything private to one
+# machine (local notes, platform ports and their tooling).
 /*
 
 # Project content + the build / doc / test tooling.
@@ -10,6 +11,7 @@
 !/.gitattributes
 !/README.md
 !/AGENTS.md
+!/LICENSE
 !/build.sh
 !/run.sh
 !/src/

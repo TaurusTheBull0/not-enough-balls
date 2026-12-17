@@ -545,7 +545,7 @@ int seedStarterThemes(const std::string& themesDir, const std::string& seededPat
         }
         Theme t;
         if (!parseTheme(readAsset((std::string(STARTER_THEME_ASSET_DIR) + "/" + file).c_str()), t))
-            continue;                       // not bundled (a build that skipped build.sh): retry next launch
+            continue;                       // not bundled (the asset is missing from this build): retry next launch
         if (!saveTheme(themesDir, id, t)) continue;
         offered.push_back(id);              // offered once is offered forever, so a later delete sticks
         recordChanged = true;

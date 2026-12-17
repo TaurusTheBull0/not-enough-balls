@@ -21,10 +21,10 @@ inline bool operator!=(Rgb8 x, Rgb8 y) { return !(x == y); }
 
 // How a block's value picks a position on the ramp.
 //   Relative: t = v / (50*e^(-score/50) + score)  -- the ramp tracks the score: the newest (~score)
-//             row is always the last stop, leftovers fall back toward the first. (The original
-//             Not Enough Balls behavior.)
-//   Classic:  t = v / classicMax                  -- a fixed sweep from 0 to classicMax (70 in the
-//             game this clone is based on); every block above the cap is the last stop. Iconic.
+//             row is always the last stop, leftovers fall back toward the first. (This project's
+//             first ramp.)
+//   Classic:  t = v / classicMax                  -- a fixed sweep from 0 to classicMax (70 by default,
+//             the original game's cap); every block above the cap is the last stop.
 enum class RampMode { Relative, Classic };
 
 inline constexpr int    THEME_MIN_STOPS       = 2;
@@ -149,7 +149,7 @@ inline constexpr const char* STARTER_THEME_ASSET_DIR = "assets/themes";
 //   * an update re-runs this and does nothing -- until the list gains a new file, which is the
 //     "cache buster": a new id is unknown to the record, so only that one is installed;
 //   * an id the player already owns is never clobbered (it is recorded as offered and skipped);
-//   * a starter that is not bundled (a build that skipped build.sh) is NOT recorded, so it installs
+//   * a starter that is not bundled (its asset is missing from this build) is NOT recorded, so it installs
 //     as soon as the asset shows up rather than being burnt for good.
 // Installed ids are appended to `orderPath` in list order (seeding an empty file with the built-in
 // Default first), so a fresh install shows them in the shipped order instead of alphabetically.

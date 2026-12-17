@@ -2,19 +2,21 @@
 
 The working guide for this repository: what it is, how to build and test it, where things live, the
 conventions, and the invariants that bite. The longer material lives in `docs/`:
-`ARCHITECTURE.md` (modules, screens, persistence, themes, sound, Android), `PHYSICS.md` (the
-simulation and its invariants), `paper/not_enough_balls.tex` (the paper: the algorithm and its cost, with figures;
-`latexmk -pdf` in `docs/paper/`), `HISTORY.md` (how it got here and the decisions that stand), and `docs/reference/` (the original
-Python prototype and design notes).
+`ARCHITECTURE.md` (modules, screens, persistence, themes, sound, platform branches), `PHYSICS.md`
+(the simulation and its invariants), `paper/not_enough_balls.tex` (the paper: the algorithm and its
+cost, with figures; `latexmk -pdf` in `docs/paper/`), `HISTORY.md` (how it got here and the decisions
+that stand), and `docs/reference/` (the original Python prototype and design notes).
 
 ## What this is
 
-A single-player ball-and-brick game in **C++17 on raylib** (builds against the installed raylib), for a portrait touch-style screen (default window
-800x1650); desktop Linux plus an Android port through the Raymob template. The player fires a stack
-of `score` balls from a slingshot at a 7x9 grid of numbered blocks; balls fly in straight lines with
-no gravity, every contact takes one point off a block, the board descends a row per volley, and the
-game ends when a block reaches the bottom row. The main menu also opens a History browser with
-replays, a Customization hub with a Theme Editor, Settings, and (desktop only) a Debug page.
+A single-player ball-and-brick game in **C++17 on raylib** (builds against the installed raylib), for a portrait touch-style screen (default window 800x1650). It runs
+on desktop Linux; the sources also carry `PLATFORM_ANDROID` branches. It implements the rules of an
+existing mobile game (named once, in `README.md`; call it "the original game" everywhere else) with
+an engine of its own. The player fires a stack of `score` balls from a slingshot at a 7x9 grid of
+numbered blocks; balls fly in straight lines with no gravity, every contact takes one point off a
+block, the board descends a row per volley, and the game ends when a block reaches the bottom row.
+The main menu also opens a History browser with replays, a Customization hub with a Theme Editor,
+Settings, and (desktop only) a Debug page.
 
 The core is a path-sharing, event-ordered simulation: a volley of thousands of balls is a handful of
 shared trajectories, and outcomes do not depend on the step size. Read `docs/PHYSICS.md` before
@@ -34,16 +36,17 @@ tests/run_all.sh --ui             # + the screenshot harness (needs raylib and a
 - raylib: `sudo pacman -S raylib`; the build uses `pkg-config`. The build is warning-free at
   `-Wall -Wextra`; keep it that way.
 - Quick syntax check of the raylib-free set after a core or persistence edit:
-  `g++ -std=c++17 -fsyntax-only -Wall -Wextra -Isrc src/settings.cpp src/export_log.cpp src/game_log.cpp src/theme.cpp src/gameplay.cpp src/game.cpp src/physics.cpp src/app.cpp`
+  `g++ -std=c++17 -fsyntax-only -Wall -Wextra -Isrc src/settings.cpp src/export_log.cpp src/game_log.cpp src/theme.cpp src/gameplay.cpp src/game.cpp src/physics.cpp src/app.cpp src/title_mark.cpp`
 - `tests/run_all.sh` builds into `build/` (ignored) and runs: the boundary check, a syntax check of
   the paper's figure generator (`docs/paper/figdata.cpp`), `physics_audit`
   (collision unit cases + a trajectory audit of every recorded round), `volley_stats`, `sim_oracle`
   (the engine must agree **bit for bit** with an independent per-ball simulation, in four stepping
-  modes), and `theme_audit` (palette calibration, ramp math, theme JSON, the store, starters).
+  modes), `theme_audit` (palette calibration, ramp math, theme JSON, the store, starters), and
+  `title_audit` (the menu title's geometry against its design, and its animation).
 - After **any** change to `physics.*`, `ball.h` or `game.*`: `tests/run_all.sh` must stay clean. The
   oracle is the arbiter; if it disagrees with the engine, the engine is wrong until proven otherwise.
-- After a palette or chrome change: `tests/run_all.sh --ui` and eyeball the PNGs (18 of the 19 are
-  byte-stable run to run, so `cmp` against a saved set works).
+- After a palette or chrome change: `tests/run_all.sh --ui` and eyeball the PNGs (20 of the 21 are
+  byte-stable run to run at a given window size, so `cmp` against a saved set works).
 
 ## Repository layout
 
@@ -51,16 +54,18 @@ tests/run_all.sh --ui             # + the screenshot harness (needs raylib and a
 src/            all sources, flat (module map below)
 tests/          harnesses + run_all.sh + fixtures/ (recorded games: the regression corpus)
 assets/         PNG icons (pure white on alpha), sounds/*.ogg (Kenney CC0), themes/ (the shipped starters)
-docs/           ARCHITECTURE, PHYSICS, HISTORY, reference/, paper/ (not_enough_balls.tex, the built PDF, and
-                figdata.cpp, which regenerates figures/ from the engine and the fixtures)
+docs/           ARCHITECTURE, PHYSICS, HISTORY, reference/, paper/ (not_enough_balls.tex, the built PDF,
+                and figdata.cpp, which regenerates figures/ from the engine and the fixtures)
 data/           runtime saves (live run, history store, counter, favorites, settings, user themes); not in git
 exports/        exported games/themes and the desktop theme-import drop folder; not in git
 build/          test binaries; not in git
 build.sh run.sh the build (there is no Makefile)
+LICENSE         MIT
 ```
 
 `.gitignore` is a whitelist: a NEW root-level file or directory is ignored until it gets a
-re-include line.
+re-include line. Saves, exports, build output and anything private to one machine stay out of git
+that way; do not re-include them.
 
 ## Module map
 
@@ -78,9 +83,10 @@ re-include line.
 | `settings.h/.cpp` | settings persistence; `SETTINGS_RANGES` is the single source of clamps and slider ranges |
 | `theme.h/.cpp`, `json_util.h`, `theme_rl.h` | themes, the derived palette, ramp math, the theme store and starters; flat-JSON readers; the raylib view of the palette |
 | `renderer.h/.cpp` | all in-grid drawing; raylib-free header |
-| `ui.h`, `ui_internal.h` | the public per-screen draw functions and `Assets`; the helpers every page shares (header chrome, toasts, sliders, the confirm modal, the round scrubber, the scroll engine, the preview scene band) |
+| `title_mark.h/.cpp` | the main-menu title: the outlined lettering, its exact-area rasterizer, and the animation (the bounce and its trail, the lower line's swell and ripple) as functions of the menu clock; raylib-free |
+| `ui.h`, `ui_internal.h` | the public per-screen draw functions and `Assets` (the icon textures and the title's size-keyed rasters); the helpers every page shares (header chrome, toasts, sliders, the confirm modal, the round scrubber, the scroll engine, the preview scene band) |
 | `ui_widgets.cpp` | the definitions of everything `ui_internal.h` declares, plus `loadAssets`/`unloadAssets` |
-| `ui_menu.cpp`, `ui_history.cpp`, `ui_debug.cpp`, `ui_settings.cpp`, `ui_overlays.cpp` | main menu + Game Over + HUD; History + Replay (and the shared round scrubber); the Debug page; Settings (table-driven rows, `applySettingsSideEffects`); the FPS / engine-stats overlays |
+| `ui_menu.cpp`, `ui_history.cpp`, `ui_debug.cpp`, `ui_settings.cpp`, `ui_overlays.cpp` | main menu (and the title mark's textures, placement and clock) + Game Over + HUD; History + Replay (and the shared round scrubber); the Debug page; Settings (table-driven rows, `applySettingsSideEffects`); the FPS / engine-stats overlays |
 | `ui_hub.cpp`, `ui_editor.cpp` | the Customization hub; the Theme Editor (`EditorLayout` geometry + press / release / drag / tap handlers) |
 | `sound.h/.cpp` | cue table, polyphony pools, burst limiter, master-bus soft limiter |
 
@@ -91,13 +97,17 @@ raylib is included only by `main.cpp`, `renderer.cpp`, `sound.cpp` and the eight
 
 - Functions and variables `camelCase`; types `PascalCase`; file-scope constants `UPPER_SNAKE_CASE`;
   `#pragma once`; spaces, not tabs.
+- The name is written "Not Enough Balls"; the binary is `NotEnoughBalls`, files the game writes start
+  with `not_enough_balls_`, and project macros and constants start with `NEB_`.
 - **American English everywhere** (color, gray, center, canceled); no helper or explainer text in the UI.
 - Random numbers only through `Game::rng` (boards) and `Game::particleRng` (cosmetics); never `std::rand`.
 - Every UI color is a palette role (`const RlPalette P = toRl(app.pal)`); the HSV picker's spectrum
-  is the only literal. New icon PNGs are pure white on alpha and load through `ui::loadAssets`.
+  is the only literal. New icon PNGs are pure white on alpha and load through `ui::loadAssets`. The
+  title mark has no image file: it is rasterized from the outlines in `title_mark.cpp`.
 - Settings are competitively neutral only: no aiming, board or difficulty knobs of any kind.
 - No musical cues; every cue is non-tonal foley plus one UI click.
-- Commit messages describe the why; the harnesses are green at every commit.
+- Commit messages describe the why; the harnesses are green at every commit. No co-author or
+  tool-attribution trailers.
 
 ## Invariants that bite
 
@@ -139,6 +149,11 @@ raylib is included only by `main.cpp`, `renderer.cpp`, `sound.cpp` and the eight
 - Theme Editor draw order is load-bearing: rows, the background over-draw, the preview band, the
   header chrome. Every selection change in the ramp editor goes through `selectStop`.
 - Icon tints are floored against the panel color (`clearPanel`); add new icon roles through it.
+- The title mark draws 1:1 from rasters built for the exact frame height (`Assets::title`, rebuilt on
+  a resize); never scale them: the lower line is rasterized again at each scale of its swell. The
+  whole animation is a pure function of `app.menu.titleClock`, which restarts when the menu reappears
+  (`titlePin` holds it for the screenshot harness). Tune the motion in `title_mark.h` and the
+  placement at the top of `ui_menu.cpp`; `build/title_audit --dump` shows the result without a display.
 - Android has no `GetCharPressed`; text fields poll Raymob's soft keyboard (unverified on a device).
 
 **Persistence and data.**

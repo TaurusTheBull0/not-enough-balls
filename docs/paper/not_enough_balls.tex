@@ -117,7 +117,7 @@
 
 % ---------- title ----------
 \thispagestyle{fancy}
-\noindent{\sffamily\bfseries\fontsize{23}{26}\selectfont Simulating a volley of identical balls}\par
+\noindent\makebox[0pt][l]{\sffamily\bfseries\fontsize{23}{26}\selectfont Simulating a volley of identical balls}\par
 \vspace{5pt}
 \noindent{\sffamily\fontsize{12}{15}\selectfont\color{dim}The Not Enough Balls engine, compared with the original game}\par
 \vspace{9pt}
@@ -142,11 +142,11 @@ count. Each row is one call that resolves the whole volley, on one core of a Ryz
 \end{margintable}
 
 \noindent{\fontsize{10.6}{15}\selectfont
-A volley is $N$ identical balls fired from one point in one direction, and $N$ grows by one
-every round. The original game moves each ball on its own, frame by frame, and its fast-forward
-merges balls into groups, which changes the result. Not Enough Balls traces the trajectory once and lets
-every ball read it, repairs it only where a destroyed block changes it, and applies contacts in time
-order from a queue. The volley in Figure~\ref{fig:volley} needs four traces whether $N$ is 137 or
+A volley is $N$ identical balls fired from one point in one direction, and $N$ grows by one every
+round. The original game appears to move each ball on its own, frame by frame, and its fast-forward
+merges balls into groups, which changes the result. \neb\ traces the trajectory once and lets every
+ball read it, repairs it only where a destroyed block changes it, and applies contacts in time order
+from a queue. The volley in Figure~\ref{fig:volley} needs four traces whether $N$ is 137 or
 100\,000. At the larger size it resolves in 15~ms, and the result is the same, bit for bit, whether
 it is watched, fast-forwarded or skipped.\par}
 
@@ -194,8 +194,9 @@ A volley fires $N$ balls from one point in one direction, one cell length apart.
 have returned to the floor the blocks move down a row, a new row enters at the top, and $N$ goes up
 by one.
 
-As far as I can tell from playing it, the original computes every ball separately: each frame, every
-ball in flight is moved one step and tested against the blocks around it. The work grows with $N$,
+The original game is Ballz (Ketchapp, 2017). As far as I can tell from playing it, it computes every
+ball separately: each frame, every ball in flight is moved one step and tested against the blocks
+around it. The work grows with $N$,
 and a contact is located only to within a step. Long volleys also take long to watch, so the
 original has a fast-forward, which fires groups. At a score of 300 one object on screen stands for
 six balls. If it meets a block with four points left, the block breaks and the object carries on as
@@ -585,6 +586,9 @@ axes.}
 
 \section{Verification}
 
+\marginpar{\raggedright\sffamily\fontsize{7.8}{10}\selectfont\color{dim}Ballz is a game published by
+Ketchapp. This work is independent of it and is not affiliated with or endorsed by Ketchapp or
+Ubisoft.}%
 The engine is checked against a second simulator that shares only the contact search with it. The
 second one keeps a position and a direction per ball, finds every ball's next contact on its own,
 and computes all of them again after each break. Both were run on the 346 recorded rounds with the

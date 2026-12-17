@@ -12,7 +12,6 @@ cd "$(dirname "$(readlink -f "$0")")"
 
 OPT="${OPT:--O2}"
 
-# ── Desktop build ─────────────────────────────────────────────────────────────────────────────
 # Resolve raylib's compile/link flags (prefer pkg-config; fall back to a bare -lraylib).
 if pkg-config --exists raylib 2>/dev/null; then
     RAYLIB_FLAGS="$(pkg-config --cflags --libs raylib)"

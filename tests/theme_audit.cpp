@@ -316,7 +316,7 @@ int main() {
         std::error_code ecd;
         std::filesystem::create_directories(dir, ecd);
         auto stem = [](const char* f) { std::string s2 = f; size_t d = s2.find_last_of('.'); return d == std::string::npos ? s2 : s2.substr(0, d); };
-        // the shipped list itself must be sane, and must match the files build.sh mirrors
+        // the shipped list itself must be sane, and must match the files in assets/themes
         std::vector<std::string> ids;
         for (int i = 0; i < STARTER_THEME_COUNT; ++i) {
             const std::string id = stem(STARTER_THEME_FILES[i]);
