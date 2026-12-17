@@ -62,7 +62,6 @@ void loadAssets(Assets& a) {
     a.fast       = loadIconTexture("assets/fast_forward.png");
     a.hamburger  = loadIconTexture("assets/hamburger.png");
     a.back       = loadIconTexture("assets/back.png");
-    a.title      = loadIconTexture("assets/title.png");
     a.favorite   = loadIconTexture("assets/favorite.png");
     a.del        = loadIconTexture("assets/delete.png");
     a.exportIcon = loadIconTexture("assets/export.png");
@@ -80,12 +79,13 @@ void loadAssets(Assets& a) {
 }
 
 void unloadAssets(Assets& a) {
-    for (Texture2D* t : { &a.sprint, &a.fast, &a.hamburger, &a.back, &a.title, &a.favorite, &a.del,
-                          &a.exportIcon, &a.play, &a.pause, &a.forward, &a.reverse, &a.importIcon,
-                          &a.grid, &a.list, &a.edit, &a.copy, &a.save, &a.reset }) {
+    for (Texture2D* t : { &a.sprint, &a.fast, &a.hamburger, &a.back, &a.title.upper, &a.title.lower, &a.title.ball,
+                          &a.favorite, &a.del, &a.exportIcon, &a.play, &a.pause, &a.forward, &a.reverse,
+                          &a.importIcon, &a.grid, &a.list, &a.edit, &a.copy, &a.save, &a.reset }) {
         if (t->id != 0) UnloadTexture(*t);
         *t = Texture2D{};
     }
+    a.title = TitleTextures{};
 }
 
 void drawIcon(const Texture2D& tex, Rectangle dst, Color tint) {

@@ -8,15 +8,27 @@
 #include <raylib.h>
 #include "app.h"   // App, Config, Layout
 
+// The main-menu title mark as textures (white on alpha, like the icons). It has no image file: the
+// menu rasterizes the outlines in title_mark.h at the exact pixel size it draws them, again when a
+// window resize changes that size, and the lower line again for every frame of its swell.
+struct TitleTextures {
+    int frameH = 0;            // the frame height these were rasterized for (0: not built yet)
+    Texture2D upper{};         // the upper line and the fixed first ball
+    Texture2D lower{};         // "Balls", updated in place while it swells
+    Texture2D ball{};          // the bouncing ball, at rest
+    int upperX = 0, upperY = 0, lowerX = 0, lowerY = 0, ballX = 0, ballY = 0; // top-lefts inside the frame, px
+    double lowerScale = 0.0;   // the scale `lower` currently holds
+};
+
 // Game textures, loaded by main() after InitWindow (the UI is their only user, so they live here).
 // Every chrome icon is PURE WHITE on alpha, so the tint passed to DrawTexturePro IS the displayed
-// color (the palette's icon* roles). `title` (title.png) is white-on-alpha too.
+// color (the palette's icon* roles).
 struct Assets {
     Texture2D sprint{};    // assets/sprint.png
     Texture2D fast{};      // assets/fast_forward.png
     Texture2D hamburger{}; // assets/hamburger.png (in-game top-left menu button)
     Texture2D back{};      // assets/back.png (small back arrow, e.g. the History screen)
-    Texture2D title{};     // assets/title.png
+    mutable TitleTextures title; // a size-keyed cache the menu fills while drawing, hence mutable
     Texture2D favorite{};  // assets/favorite.png (History row: pin to top)
     Texture2D del{};       // assets/delete.png   (History row: delete game)
     Texture2D exportIcon{};// assets/export.png   (History row: export game log). NOTE: `export` is a

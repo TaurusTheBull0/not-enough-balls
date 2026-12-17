@@ -2,10 +2,117 @@
 // screen. Each function draws AND handles its own input, self-guarding on app.screen.
 #include "ui_internal.h"
 #include "game.h"       // the live Game's score, volley state and block width
+#include "title_mark.h" // the main-menu title: outlines, their rasterizer, the animation
+#include <rlgl.h>        // the title's lower line is a strip of quads with per-vertex ink
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 namespace ui {
+
+namespace {
+
+// Title placement, in the terms the menu is laid out in. The mark's ink is this multiple of the button
+// column's width; the frame sits TITLE_GAP_U view units above the first button and shrinks only when
+// the window leaves less than TITLE_TOP_PAD_U above it.
+inline constexpr double TITLE_INK_OVER_BUTTON_W = 1.0;
+inline constexpr double TITLE_GAP_U             = 0.7;
+inline constexpr double TITLE_TOP_PAD_U         = 0.35;
+// A gap this long between two menu frames means the menu was left and came back: the hop clock restarts.
+inline constexpr double TITLE_REENTRY_SECONDS   = 0.25;
+
+// A raster as white-on-alpha pixels (two bytes each), so the tint is the displayed color, as with the
+// icon PNGs.
+std::vector<unsigned char> grayAlpha(const title::Raster& r) {
+    std::vector<unsigned char> px(r.a.size() * 2);
+    for (size_t i = 0; i < r.a.size(); ++i) { px[2 * i] = 255; px[2 * i + 1] = r.a[i]; }
+    return px;
+}
+
+Texture2D rasterTexture(const title::Raster& r) {
+    std::vector<unsigned char> px = grayAlpha(r);
+    Image img{};
+    img.data = px.data();
+    img.width = r.w;
+    img.height = r.h;
+    img.mipmaps = 1;
+    img.format = PIXELFORMAT_UNCOMPRESSED_GRAY_ALPHA;
+    Texture2D t = LoadTextureFromImage(img);   // copies the pixels; `px` is freed on return
+    if (t.id != 0) SetTextureFilter(t, TEXTURE_FILTER_BILINEAR);   // the ball is drawn at fractional heights
+    return t;
+}
+
+// The title mark in a frame `frameH` px tall with its top-left at (frameX, frameY), `clock` seconds into
+// the menu. Three rasters on one pixel grid, all drawn 1:1: the upper line with the fixed ball; "Balls",
+// rasterized again at each new scale while it swells and drawn as a strip of quads whose vertex alpha is
+// the ripple; and the bouncing ball, drawn once per trail echo and once solid at its own height.
+void drawTitleMark(TitleTextures& t, int frameX, int frameY, int frameH, double clock, Color ink) {
+    if (t.frameH != frameH || t.upper.id == 0 || t.lower.id == 0 || t.ball.id == 0) {   // first use, or a resize
+        for (Texture2D* tex : { &t.upper, &t.lower, &t.ball }) {
+            if (tex->id != 0) UnloadTexture(*tex);
+            *tex = Texture2D{};
+        }
+        const title::Raster up = title::rasterizeUpper(frameH), lo = title::rasterizeLower(frameH, 1.0);
+        const title::Raster ball = title::rasterizeBall(frameH);
+        t.upper = rasterTexture(up);  t.upperX = up.x;  t.upperY = up.y;
+        t.lower = rasterTexture(lo);  t.lowerX = lo.x;  t.lowerY = lo.y;
+        t.ball = rasterTexture(ball); t.ballX = ball.x; t.ballY = ball.y;
+        t.lowerScale = 1.0;
+        t.frameH = frameH;
+    }
+    if (t.upper.id == 0 || t.lower.id == 0 || t.ball.id == 0) return;
+    const title::Pose pose = title::poseAt(clock);
+
+    const double scale = 1.0 + pose.swell;
+    if (scale != t.lowerScale) {   // exact outlines at the new size: sharper than stretching the texture
+        const title::Raster lo = title::rasterizeLower(frameH, scale);
+        if (lo.w == t.lower.width && lo.h == t.lower.height) {
+            const std::vector<unsigned char> px = grayAlpha(lo);
+            UpdateTexture(t.lower, px.data());
+            t.lowerScale = scale;
+        }
+    }
+
+    DrawTexture(t.upper, frameX + t.upperX, frameY + t.upperY, ink);
+
+    const int lx = frameX + t.lowerX, ly = frameY + t.lowerY;
+    if (!(pose.sinceLanding >= 0.0 && pose.sinceLanding < title::RIPPLE_LIFE)) {
+        DrawTexture(t.lower, lx, ly, ink);
+    } else {
+        const int w = t.lower.width, h = t.lower.height;
+        const int step = std::max(4, w / 96);
+        const double unitsPerPx = title::FRAME_H / frameH;
+        auto inkAt = [&](int x) {
+            return (unsigned char)std::lround((double)ink.a * title::lowerInk(pose, (double)(t.lowerX + x) * unitsPerPx));
+        };
+        rlSetTexture(t.lower.id);
+        rlBegin(RL_QUADS);
+        rlNormal3f(0.0f, 0.0f, 1.0f);
+        for (int x0 = 0; x0 < w; x0 += step) {     // columns on whole texels, so sampling stays 1:1
+            const int x1 = std::min(w, x0 + step);
+            const unsigned char a0 = inkAt(x0), a1 = inkAt(x1);
+            const float u0 = (float)x0 / (float)w, u1 = (float)x1 / (float)w;
+            rlColor4ub(ink.r, ink.g, ink.b, a0); rlTexCoord2f(u0, 0.0f); rlVertex2f((float)(lx + x0), (float)ly);
+            rlColor4ub(ink.r, ink.g, ink.b, a0); rlTexCoord2f(u0, 1.0f); rlVertex2f((float)(lx + x0), (float)(ly + h));
+            rlColor4ub(ink.r, ink.g, ink.b, a1); rlTexCoord2f(u1, 1.0f); rlVertex2f((float)(lx + x1), (float)(ly + h));
+            rlColor4ub(ink.r, ink.g, ink.b, a1); rlTexCoord2f(u1, 0.0f); rlVertex2f((float)(lx + x1), (float)ly);
+        }
+        rlEnd();
+        rlSetTexture(0);
+    }
+
+    const float liftPx = (float)(title::HOP_LIFT * frameH / title::FRAME_H);
+    auto ball = [&](double lift, double opacity) {
+        Color c = ink;
+        c.a = (unsigned char)std::lround((double)ink.a * std::min(1.0, opacity));
+        DrawTextureV(t.ball, Vector2{ (float)(frameX + t.ballX), (float)(frameY + t.ballY) - (float)lift * liftPx }, c);
+    };
+    for (int i = title::TRAIL_COUNT - 1; i >= 0; --i)   // oldest first; an echo at the ball's own height is hidden
+        if (pose.trail[i] != pose.lift) ball(pose.trail[i], title::TRAIL[i].opacity);
+    ball(pose.lift, 1.0);
+}
+
+} // namespace
 
 void drawGameOver(App& app, const Layout& lo) {
     if (!(app.screen == Screen::GameOver && app.scene.game)) return;
@@ -143,28 +250,6 @@ void drawMainMenu(App& app, const Config& cfg, const Assets& assets, const Layou
     if (app.screen != Screen::MainMenu) return;
     const RlPalette P = toRl(app.pal);
 
-    const char* title = "NOT ENOUGH BALLS";
-    int titleSize = std::max(28, std::min((int)std::lround(lo.pxPerUnit * 0.9), 140));
-    float titleSpacing = std::max(1.0f, (float)titleSize * 0.06f);
-    Vector2 ts = MeasureTextEx(GetFontDefault(), title, (float)titleSize, titleSpacing);
-    int titleX = (GetScreenWidth() - (int)ts.x) / 2;
-    int titleY = lo.gridY + 20 + (int)std::lround(lo.pxPerUnit);
-    drawShadowText(title, titleX, titleY, (float)titleSize, titleSpacing, P.text, P.shadow, 2, 2);
-
-    // Logo image centered directly above the text title.
-    // Multiplier calibrated to the wordmark's share of the canvas (~84% of height in
-    // the current title.png); retune if the asset's margins change.
-    if (assets.title.id != 0) {
-        int targetH = std::max(16, (int)std::lround(titleSize * 1.6));
-        float scale = (float)targetH / (float)assets.title.height;
-        int dstW = (int)std::lround(assets.title.width * scale);
-        int dstH = (int)std::lround(assets.title.height * scale);
-        int gap = std::max(6, std::min((int)std::lround(lo.pxPerUnit * 0.25), 16));
-        int dstX = (GetScreenWidth() - dstW) / 2;
-        int dstY = titleY - gap - dstH - (int)std::lround(lo.pxPerUnit * 0.05);
-        drawIcon(assets.title, Rectangle{ (float)dstX, (float)dstY, (float)dstW, (float)dstH }, P.text); // white-on-alpha wordmark -> the text ink
-    }
-
     // Center buttons in the window with dynamic sizing
     float btnRoundness = 0.5f;
     int cellPx = (int)std::lround(lo.pxPerUnit * 0.87);
@@ -174,7 +259,7 @@ void drawMainMenu(App& app, const Config& cfg, const Assets& assets, const Layou
     // One extra button on desktop only: the Debug page (Android drops it — the i==5 dispatch is
     // #if'd out below). The five core buttons are ALWAYS centered as a block of five; the desktop
     // Debug button is appended BELOW them and deliberately left OUT of the centering math, so its
-    // presence never shifts the other five up (Resume stays clear of the title logo either way).
+    // presence never shifts the other five up (Resume stays clear of the title mark either way).
     const int coreButtons = 5;
     int numButtons = coreButtons;
 #if !defined(PLATFORM_ANDROID)
@@ -184,6 +269,25 @@ void drawMainMenu(App& app, const Config& cfg, const Assets& assets, const Layou
     int startY = (GetScreenHeight() - totalH) / 2;
     startY += (int)std::lround(lo.pxPerUnit); // move buttons down by one view unit
     int cx = (GetScreenWidth() - btnW) / 2;
+
+    // Title mark, above the buttons. Its clock restarts when the menu reappears, so the first bounce
+    // always waits out HOP_FIRST_DELAY; the frame lands on whole pixels so the rasters draw 1:1.
+    {
+        const double now = GetTime();
+        if (app.menu.titleSeenAt < 0.0 || now - app.menu.titleSeenAt > TITLE_REENTRY_SECONDS) app.menu.titleClock = 0.0;
+        else app.menu.titleClock += now - app.menu.titleSeenAt;
+        app.menu.titleSeenAt = now;
+        const double clock = app.menu.titlePin >= 0.0 ? app.menu.titlePin : app.menu.titleClock;
+
+        const double inkShare = (title::INK_RIGHT - title::INK_LEFT) / title::FRAME_W;
+        const double wantH = btnW * TITLE_INK_OVER_BUTTON_W / inkShare * title::FRAME_H / title::FRAME_W;
+        const int gap = (int)std::lround(lo.pxPerUnit * TITLE_GAP_U);
+        const int room = startY - gap - (int)std::lround(lo.pxPerUnit * TITLE_TOP_PAD_U);
+        const int frameH = std::max(24, std::min((int)std::lround(wantH), room));
+        const int frameW = (int)std::ceil(frameH * title::FRAME_W / title::FRAME_H);
+        drawTitleMark(assets.title, (GetScreenWidth() - frameW) / 2, startY - gap - frameH, frameH, clock, P.text);
+    }
+
     for (int i = 0; i < numButtons; ++i) {
         const char* resumeLabel = (app.gameStarted && app.scene.game)
             ? TextFormat("Resume (%d)", app.scene.game->getScore()) : "Resume";

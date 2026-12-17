@@ -18,6 +18,7 @@
 #include "theme_rl.h"
 #include "settings.h"
 #include "sound.h"      // the Debug branch drains gameplay sound events (a no-op without sound::init)
+#include "title_mark.h" // the clock values that hold the menu title mid-bounce
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -130,8 +131,15 @@ int main(int argc, char** argv) {
         freezeScene(*app.editor.preview.game, *app.editor.preview.renderer, cfg, true);
     };
 
-    app.screen = Screen::MainMenu;
+    // Main menu: the title at rest, then mid-rise (the trail under the ball), then just after the landing
+    // (the thump, "Balls" swollen, the ripple on its way out).
+    app.screen = Screen::MainMenu; app.menu.titlePin = 0.0;
     shot("ui_smoke_menu.png", [&](const Layout& lo) { ui::drawMainMenu(app, cfg, assets, lo); });
+    app.menu.titlePin = title::HOP_FIRST_DELAY + 0.10;
+    shot("ui_smoke_menu_hop.png", [&](const Layout& lo) { ui::drawMainMenu(app, cfg, assets, lo); });
+    app.menu.titlePin = title::HOP_FIRST_DELAY + title::HOP_AIR + 0.22;
+    shot("ui_smoke_menu_thump.png", [&](const Layout& lo) { ui::drawMainMenu(app, cfg, assets, lo); });
+    app.menu.titlePin = 0.0;   // every later menu shot is at rest too
 
     app.screen = Screen::Settings; app.settings.scrollReset = true;
     shot("ui_smoke_settings.png", [&](const Layout& lo) { ui::drawSettings(app, cfg, assets, lo); });

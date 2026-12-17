@@ -169,6 +169,10 @@ struct MenuState {
     bool pressedBackInGame   = false;     // in-game hamburger
     int  pressedButton       = -1;        // main-menu button index held (-1 none)
     std::string gameOverExportMsg;        // auto-export result line shown on the Game Over screen
+    // The title mark's hop (title_mark.h) runs on a clock that restarts whenever the menu reappears.
+    double titleClock  = 0.0;             // seconds the menu has been showing
+    double titleSeenAt = -1.0;            // raylib GetTime() of the last menu frame (-1: never drawn)
+    double titlePin    = -1.0;            // >= 0 holds the clock there (the screenshot harness)
 };
 
 // History screen. Session-scoped: App is constructed once per process, so the sort choice is
