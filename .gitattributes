@@ -1,2 +1,11 @@
-# Auto detect text files and perform LF normalization
-* text=auto
+# Text is LF in the repository and in every checkout, on every platform.
+* text=auto eol=lf
+
+# Recorded games are test data, read byte for byte (an export is one line, identical to its history line).
+tests/fixtures/*.json -text
+
+# Never text.
+*.png binary
+*.gif binary
+*.ogg binary
+*.pdf binary

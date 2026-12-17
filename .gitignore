@@ -1,8 +1,8 @@
 # Not Enough Balls -- keep the repo to the project essentials.
 # Strategy: ignore everything at the repo root, then re-include the wanted paths.
-# NOTE: a NEW root-level file or directory (.github/, ...) is ignored until it gets a re-include
-# line below. Deliberately NOT re-included, so never tracked: data/ (runtime saves), exports/ (the
-# export outbox), build/ (test binaries), the built game, screenshots, and anything private to one
+# NOTE: a NEW root-level file or directory is ignored until it gets a re-include line below.
+# Deliberately NOT re-included, so never tracked: data/ (runtime saves), exports/ (the export
+# outbox), build/ (the CMake build tree), the built game, screenshots, and anything private to one
 # machine (local notes, platform ports and their tooling).
 /*
 
@@ -12,18 +12,18 @@
 !/README.md
 !/AGENTS.md
 !/LICENSE
-!/build.sh
-!/run.sh
+!/CMakeLists.txt
+!/.github/
 !/src/
 !/assets/
 !/docs/
 !/tests/
 
-# tests/: sources, the runner script and the recorded-game fixtures only. Binaries build into build/.
+# tests/: the harness sources, the recorded-game fixtures and the raylib stand-in header only.
 /tests/*
 !/tests/*.cpp
-!/tests/*.sh
 !/tests/fixtures/
+!/tests/no_raylib/
 
 # Never commit build artifacts, even if they land inside a tracked directory.
 *.o
