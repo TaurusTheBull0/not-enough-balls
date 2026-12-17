@@ -3,6 +3,8 @@
 #include <fstream>
 #include <sstream>
 #include <iomanip>
+#include <iterator>
+#include <utility>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -111,8 +113,8 @@ std::string formatHistoryTimestampFull(const std::string& isoUtc) {
 long nextGameId(const char* counterPath, const char* historyPath) {
     long last = -1;
     {
-        std::ifstream cin(counterPath);
-        if (cin) cin >> last;
+        std::ifstream counterIn(counterPath, std::ios::in | std::ios::binary);
+        if (counterIn) counterIn >> last;
     }
     if (last < 0) {
         // First run with no counter yet: seed once so ids continue past any pre-counter games.
@@ -122,13 +124,13 @@ long nextGameId(const char* counterPath, const char* historyPath) {
                                          std::istreambuf_iterator<char>(), '\n');
     }
     long id = last + 1;
-    std::ofstream cout(counterPath, std::ios::trunc);
-    if (cout) cout << id << "\n";
+    std::ofstream counterOut(counterPath, std::ios::trunc | std::ios::binary);
+    if (counterOut) counterOut << id << "\n";
     return id;
 }
 
 void writeGameLogHeader(const char* path, const Game& g) {
-    std::ofstream ofs(path, std::ios::trunc);
+    std::ofstream ofs(path, std::ios::trunc | std::ios::binary);
     if (!ofs) return;
     auto startedAt = makeISO8601UTC(std::time(nullptr));
     ofs << std::setprecision(17);
@@ -261,7 +263,7 @@ FinalizeResult finalizeAndAppendHistory(const char* path, const char* historyPat
         hist.flush();
         if (!hist.good()) return {};
     }
-    // Vanish the live log (formerly a rename) so the next launch will not restore a finished game.
+    // Remove the live log so the next launch will not restore a finished game.
     std::remove(path);
     return { true, nextId, lineIndex };
 }
@@ -442,7 +444,7 @@ std::vector<HistoryEntry> loadHistory(const char* historyPath) {
         e.startedAt  = extractQuoted(line, "\"startedAt\":\"");
         e.lineIndex  = thisIdx;
         size_t ip = line.find("\"id\":");
-        e.id = (ip != std::string::npos) ? std::atol(line.c_str() + ip + 5) : (thisIdx + 1); // legacy fallback
+        e.id = (ip != std::string::npos) ? std::atol(line.c_str() + ip + 5) : (thisIdx + 1); // a record without an id: its line number
         out.push_back(std::move(e));
     }
     return out;
@@ -472,13 +474,13 @@ void sortHistory(std::vector<HistoryEntry>& entries, int column, bool descending
 // Favorites file: one game id per line.
 static std::vector<long> readFavoriteIds(const char* favoritesPath) {
     std::vector<long> ids;
-    std::ifstream ifs(favoritesPath);
+    std::ifstream ifs(favoritesPath, std::ios::in | std::ios::binary);
     long v;
     while (ifs >> v) ids.push_back(v);
     return ids;
 }
 static void writeFavoriteIds(const char* favoritesPath, const std::vector<long>& ids) {
-    std::ofstream ofs(favoritesPath, std::ios::trunc);
+    std::ofstream ofs(favoritesPath, std::ios::trunc | std::ios::binary);
     if (!ofs) return;
     for (long v : ids) ofs << v << "\n";
 }

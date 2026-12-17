@@ -1,16 +1,19 @@
 // Visual smoke harness for the chrome pages (needs raylib + a display; NOT part of the game).
 // Opens a window, drives each page for a few frames from synthetic state in a scratch data dir, and
-// writes screenshots (ui_smoke_<page>.png into the CWD — raylib's TakeScreenshot ignores directories),
-// so a change to the palette / hub / editor can be eyeballed without clicking through the game.
+// writes one screenshot per page (ui_smoke_<page>.png), so a change to the palette / hub / editor can
+// be eyeballed without clicking through the game.
 //
 // Every randomly seeded scene (the hub cards, the Theme Editor preview, a new game's first row) is
 // overwritten with a FIXED board + aim ray (freezeScene), so the PNGs are byte-reproducible run to run:
-// after a refactor, `cmp` against a saved set proves the pixels did not move. The one exception is
-// ui_smoke_editor_fps.png, whose live FPS readout varies.
+// after a refactor, `cmp` against a saved set proves the pixels did not move. Two exceptions:
+// ui_smoke_editor_fps.png shows the live FPS readout, and on a busy machine the GPU can round one
+// pixel of the color picker's blended gradient one level differently (three shots show the picker).
 //
-//   tests/run_all.sh --ui              (builds build/ui_smoke and runs it from the repo root)
-//   build/ui_smoke [scratchDataDir]    (the dir is wiped, so its name must contain "not_enough_balls_ui_smoke")
+//   cmake --build build --target screenshots    (runs it from the repo root; PNGs in build/screenshots)
+//   build/ui_smoke [outDir [width height]]       (from the repo root; outDir defaults to the current directory)
+// The scratch data dir is <system temp>/not_enough_balls_ui_smoke, wiped at the start of every run.
 #include <raylib.h>
+#include <rlgl.h>       // rlDrawRenderBatchActive: flush the frame before reading it back
 #include "app.h"
 #include "game.h"
 #include "renderer.h"
@@ -74,14 +77,14 @@ void seedHistory(const Config& cfg) {
 int main(int argc, char** argv) {
     Config cfg;
     App app;
-    const std::string dataDir = argc > 1 ? argv[1] : std::string("/tmp/not_enough_balls_ui_smoke");
-    if (dataDir.find("not_enough_balls_ui_smoke") == std::string::npos) {   // it is wiped below: refuse anything else
-        std::fprintf(stderr, "ui_smoke: refusing to wipe '%s' (the scratch dir name must contain 'not_enough_balls_ui_smoke')\n", dataDir.c_str());
-        return 2;
-    }
+    const std::filesystem::path outDir = argc > 1 ? argv[1] : ".";
     std::error_code ec;
+    const std::filesystem::path tempDir = std::filesystem::temp_directory_path(ec);
+    if (ec) { std::fprintf(stderr, "ui_smoke: no temp directory (%s)\n", ec.message().c_str()); return 2; }
+    const std::string dataDir = (tempDir / "not_enough_balls_ui_smoke").string();   // wiped: never a caller's path
     std::filesystem::remove_all(dataDir, ec);
     std::filesystem::create_directories(dataDir, ec);
+    std::filesystem::create_directories(outDir, ec);
     cfg.setDataDir(dataDir);
 
     // Two user themes: a dark green one and a light "paper" one in Classic mode.
@@ -101,6 +104,7 @@ int main(int argc, char** argv) {
     toggleFavorite(cfg.favoritesPath.c_str(), 4);
 
     if (argc > 3) { cfg.windowDim.x = std::atoi(argv[2]); cfg.windowDim.y = std::atoi(argv[3]); }
+    int failedShots = 0;
     SetConfigFlags(FLAG_MSAA_4X_HINT);
     InitWindow(cfg.windowDim.x, cfg.windowDim.y, "Not Enough Balls ui_smoke");
     SetExitKey(KEY_NULL);
@@ -118,10 +122,20 @@ int main(int argc, char** argv) {
             BeginDrawing();
             ClearBackground(rl(app.pal.bg));
             drawFn(lo);
+            if (i == frames - 1) {
+                // Read the last frame back before the swap (what the back buffer holds after it is
+                // undefined). LoadImageFromScreen + ExportImage rather than TakeScreenshot, which
+                // older raylibs pin to the CWD.
+                rlDrawRenderBatchActive();
+                Image frame = LoadImageFromScreen();
+                const std::string path = (outDir / name).string();
+                const bool ok = ExportImage(frame, path.c_str());
+                UnloadImage(frame);
+                std::printf("%s %s (%dx%d)\n", ok ? "wrote" : "FAILED to write", path.c_str(), GetScreenWidth(), GetScreenHeight());
+                if (!ok) ++failedShots;
+            }
             EndDrawing();
         }
-        TakeScreenshot(name);
-        std::printf("wrote %s (%dx%d)\n", name, GetScreenWidth(), GetScreenHeight());
     };
     // Open the editor on a stored theme and freeze its preview scene.
     auto openEditor = [&](const char* id) {
@@ -135,7 +149,7 @@ int main(int argc, char** argv) {
     // (the thump, "Balls" swollen, the ripple on its way out).
     app.screen = Screen::MainMenu; app.menu.titlePin = 0.0;
     shot("ui_smoke_menu.png", [&](const Layout& lo) { ui::drawMainMenu(app, cfg, assets, lo); });
-    app.menu.titlePin = title::HOP_FIRST_DELAY + 0.10;
+    app.menu.titlePin = title::HOP_FIRST_DELAY + 0.24;
     shot("ui_smoke_menu_hop.png", [&](const Layout& lo) { ui::drawMainMenu(app, cfg, assets, lo); });
     app.menu.titlePin = title::HOP_FIRST_DELAY + title::HOP_AIR + 0.22;
     shot("ui_smoke_menu_thump.png", [&](const Layout& lo) { ui::drawMainMenu(app, cfg, assets, lo); });
@@ -249,5 +263,5 @@ int main(int argc, char** argv) {
     exitDebug(app);
 
     CloseWindow();
-    return 0;
+    return failedShots == 0 ? 0 : 1;
 }

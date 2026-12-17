@@ -122,7 +122,7 @@ void drawTextField(Rectangle r, const char* text, bool focused, int fs, const Rl
     int pad = std::max(6, fs / 3);
     int tx = (int)r.x + pad;
     // The line box comes from the FONT SIZE, never from tsz.y: raylib returns {0,0} for an empty
-    // string, which used to drop the caret half a line and clip it against the bottom edge.
+    // string, which would drop the caret half a line and clip it against the bottom edge.
     int ty = (int)r.y + ((int)r.height - fs) / 2;
     DrawTextEx(GetFontDefault(), text, { (float)tx, (float)ty }, (float)fs, sp, P.text);
     if (focused && std::fmod(GetTime(), 1.0) < 0.5)

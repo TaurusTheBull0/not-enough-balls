@@ -2,8 +2,8 @@
 // 2-D vector math for the simulation and the UI. Header-only, raylib-free.
 #include <cmath>
 
-// pi as a double. Deliberately NOT named PI: raylib defines a float `PI` macro, and which definition
-// a translation unit saw used to depend on include order (app.cpp silently got the float one).
+// pi as a double. Deliberately NOT named PI: raylib defines a float `PI` macro, and with one name for
+// both, which of them a translation unit sees would depend on its include order.
 inline constexpr double NEB_PI = 3.14159265358979323846;
 
 template <class T>
@@ -19,8 +19,8 @@ public:
     Vec2D& operator+=(const Vec2D& v) { x += v.x; y += v.y; return *this; }
     Vec2D& operator-=(const Vec2D& v) { x -= v.x; y -= v.y; return *this; }
 
-    // Scalar scaling only (a scalar + / - that broadcast to BOTH components used to exist; it was a
-    // footgun and had no users).
+    // Scalar scaling only. There is deliberately no scalar + / -: broadcasting one number to BOTH
+    // components is a footgun.
     Vec2D operator*(double s) const { return Vec2D(x * s, y * s); }
     Vec2D operator/(double s) const { return Vec2D(x / s, y / s); }
     Vec2D& operator*=(double s) { x *= s; y *= s; return *this; }

@@ -10,14 +10,14 @@
 
 // The main-menu title mark as textures (white on alpha, like the icons). It has no image file: the
 // menu rasterizes the outlines in title_mark.h at the exact pixel size it draws them, again when a
-// window resize changes that size, and the lower line again for every frame of its swell.
+// window resize changes that size, and the lower line again whenever its pose has moved.
 struct TitleTextures {
     int frameH = 0;            // the frame height these were rasterized for (0: not built yet)
     Texture2D upper{};         // the upper line and the fixed first ball
-    Texture2D lower{};         // "Balls", updated in place while it swells
+    Texture2D lower{};         // "Balls", updated in place as it rocks, breathes and swells
     Texture2D ball{};          // the bouncing ball, at rest
     int upperX = 0, upperY = 0, lowerX = 0, lowerY = 0, ballX = 0, ballY = 0; // top-lefts inside the frame, px
-    double lowerScale = 0.0;   // the scale `lower` currently holds
+    double lowerScale = 0.0, lowerTilt = 0.0;   // the pose `lower` currently holds
 };
 
 // Game textures, loaded by main() after InitWindow (the UI is their only user, so they live here).
@@ -35,8 +35,6 @@ struct Assets {
                            // reserved C++ keyword, so the field can't be named `export`.
     Texture2D play{};      // assets/play.png    (Debug page: run the round's simulation)
     Texture2D pause{};     // assets/pause.png   (Debug page: hold the simulation)
-    Texture2D forward{};   // assets/forward.png (Debug page: next round; triangle fallback if absent)
-    Texture2D reverse{};   // assets/reverse.png (Debug page: previous round; triangle fallback if absent)
     // Customization hub / Theme Editor controls. Each falls back to a labeled text button while its PNG
     // is absent (id == 0), so the pages work before the art exists.
     Texture2D importIcon{};// assets/import.png    (hub header: import a theme file)
@@ -48,8 +46,6 @@ struct Assets {
     Texture2D reset{};     // assets/reset.png     (editor: restore the Default ramp stops)
 };
 
-// (The background colors formerly hard-coded here are palette roles now: app.pal.bg / bgMargin.)
-
 namespace ui {
 
 // Load / free every texture in `Assets` (one list, shared by main() and tests/ui_smoke.cpp so they can
@@ -59,7 +55,7 @@ namespace ui {
 void loadAssets(Assets& a);
 void unloadAssets(Assets& a);
 
-// --- shared widgets (collapse the previously-duplicated drawing) ---
+// --- shared widgets ---
 
 // Draw `text` with a drop shadow: the shadow at (x+dx, y+dy), then the text at (x, y).
 void drawShadowText(const char* text, int x, int y, float fontSize, float spacing,

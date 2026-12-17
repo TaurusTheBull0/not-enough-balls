@@ -1,6 +1,3 @@
-#ifdef _WIN32
-extern "C" __declspec(dllimport) int __stdcall FreeConsole(void);
-#endif
 #include <raylib.h>
 #include "app.h"        // Config / App / Layout / FrameInput
 #include "renderer.h"   // main drives Renderer directly (app.scene.renderer->...)
@@ -9,6 +6,7 @@ extern "C" __declspec(dllimport) int __stdcall FreeConsole(void);
 #include "sound.h"
 #include "ui.h"
 #include "theme_rl.h"   // rl(): palette roles -> raylib Color for the per-frame clear
+#include <algorithm>
 #include <string>
 #include <filesystem>
 #include <system_error>
@@ -24,11 +22,33 @@ extern "C" __declspec(dllimport) int __stdcall FreeConsole(void);
 //   renderer.*    the board drawing;                       sound.*       cues + the burst limiter
 //   ui.h + ui_<page>.cpp  every screen's immediate-mode chrome (ui_widgets.cpp holds the shared widgets)
 
+#if !defined(PLATFORM_ANDROID)
+// The window is designed at Config::windowDim, which is taller than most laptop screens. Called while
+// the window is still hidden: on a monitor too small for it, shrink it in proportion and center it.
+static void fitWindowToMonitor()
+{
+    constexpr double FIT = 0.85;   // of the monitor: leaves room for a title bar and a taskbar or dock
+    const int monitor = GetCurrentMonitor();
+    const int monitorW = GetMonitorWidth(monitor), monitorH = GetMonitorHeight(monitor);
+    const int w = GetScreenWidth(), h = GetScreenHeight();
+    if (monitorW <= 0 || monitorH <= 0 || w <= 0 || h <= 0) return;
+    const double scale = std::min(FIT * monitorW / w, FIT * monitorH / h);
+    if (scale >= 1.0) return;
+    const int fitW = static_cast<int>(w * scale), fitH = static_cast<int>(h * scale);
+    const Vector2 origin = GetMonitorPosition(monitor);
+    SetWindowSize(fitW, fitH);
+    SetWindowPosition(static_cast<int>(origin.x) + (monitorW - fitW) / 2,
+                      static_cast<int>(origin.y) + (monitorH - fitH) / 2);
+}
+#endif
+
 int main()
 {
-    #ifdef _WIN32
-        FreeConsole();
-    #endif
+#if !defined(PLATFORM_ANDROID)
+    // assets/, data/ and exports/ are reached by relative paths. Started from another directory (a file
+    // manager, a shortcut), run from the executable's own folder instead.
+    if (!DirectoryExists("assets")) ChangeDirectory(GetApplicationDirectory());
+#endif
 
     Config cfg;
     App app;
@@ -37,12 +57,15 @@ int main()
 #if defined(PLATFORM_ANDROID)
     SetConfigFlags(FLAG_MSAA_4X_HINT);                       // no resizable windows on Android
 #else
-    SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT);
+    SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT | FLAG_WINDOW_HIDDEN);   // shown once it fits
 #endif
     InitWindow(cfg.windowDim.x, cfg.windowDim.y, "Not Enough Balls");   // size is ignored on Android (fullscreen)
-    // raylib's default exit key is ESC, which used to quit the desktop build outright — even from a
-    // confirm modal (whose ESC-cancel branch therefore never mattered). ESC now only cancels modals /
-    // text fields; quit via the window close button.
+#if !defined(PLATFORM_ANDROID)
+    fitWindowToMonitor();
+    ClearWindowState(FLAG_WINDOW_HIDDEN);
+#endif
+    // ESC cancels modals and text fields, so it must not also be raylib's default exit key: the
+    // window's close button quits.
     SetExitKey(KEY_NULL);
 #if !defined(PLATFORM_ANDROID)
     {

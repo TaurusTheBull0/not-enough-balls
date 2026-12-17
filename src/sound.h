@@ -12,8 +12,8 @@ struct GameSoundEvents;   // game.h (per-frame gameplay event counters)
 namespace sound {
 
 // One id per cue file (assets/sounds/<name>.ogg — see FILES/GAINS in sound.cpp). Volley start,
-// the round-end row shift, game over, and new-best deliberately have NO cue — every musical
-// jingle/tune was removed on player feedback (don't re-add); only non-tonal foley + the UI click.
+// the round-end row shift, game over, and new-best deliberately have NO cue: no jingles or tunes,
+// only non-tonal foley + the UI click.
 enum class Id {
     UiClick, BallSpawn, BlockHit, BlockBreak,
     WallBounce, BallLand,

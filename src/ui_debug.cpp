@@ -123,7 +123,7 @@ void drawDebug(App& app, const Config& cfg, const Assets& assets, const Layout& 
     // Round scrubber (the shared widget: track + knob, prev/next arrows, Left/Right keys), drawn after
     // the play input so the input order stays play -> slider -> arrows -> keys. Changing round re-seeds
     // (applyDebugRound) and stops playback.
-    if (drawRoundScrubber(assets, lo, sliderCY, n, app.debug.round, app.debug.pressedArrow,
+    if (drawRoundScrubber(lo, sliderCY, n, app.debug.round, app.debug.pressedArrow,
                           app.debug.sliderDragging, true, P))
         app.debug.needsApply = true;
 }

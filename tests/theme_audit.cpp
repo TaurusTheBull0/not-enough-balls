@@ -4,8 +4,7 @@
 // (c) Classic-mode semantics, (d) block-number ink stays black on Default, (e) JSON round trip and
 // tolerance, (f) slug helpers, (g) the on-disk store in a temp dir.
 //
-//   g++ -std=c++17 -O2 -Isrc src/theme.cpp tests/theme_audit.cpp -o tests/theme_audit
-//   tests/theme_audit          (exit code 0 = clean)
+//   build/theme_audit          (built by CMake; run from the repo root; exit code 0 = clean)
 #include "theme.h"
 #include "json_util.h"
 #include <algorithm>
@@ -16,6 +15,7 @@
 #include <random>
 #include <string>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 static int failures = 0;
@@ -282,10 +282,10 @@ int main() {
         const std::string dropDir = dir + "/drop";
         std::error_code ecd;
         std::filesystem::create_directories(dropDir, ecd);
-        { std::ofstream f(dropDir + "/not_enough_balls_theme_zebra.json"); f << serializeTheme(a) << "\n"; }
+        { std::ofstream f(dropDir + "/not_enough_balls_theme_zebra.json", std::ios::binary); f << serializeTheme(a) << "\n"; }
         Theme c = D; c.name = "Zebra"; c.accent = { 5, 6, 7 };
-        { std::ofstream f(dropDir + "/not_enough_balls_theme_other.json"); f << serializeTheme(c) << "\n"; }
-        { std::ofstream f(dropDir + "/not_enough_balls_game_9.json"); f << "{\"id\":9,\"rounds\":[{\"blocks\":[1,2,3]}]}\n"; }
+        { std::ofstream f(dropDir + "/not_enough_balls_theme_other.json", std::ios::binary); f << serializeTheme(c) << "\n"; }
+        { std::ofstream f(dropDir + "/not_enough_balls_game_9.json", std::ios::binary); f << "{\"id\":9,\"rounds\":[{\"blocks\":[1,2,3]}]}\n"; }
         std::string im;
         check(importThemesFromDir(dropDir, dir, im) == 1, "import installs only the new theme: " + im);
         std::vector<ThemeEntry> after = loadThemes(dir);
@@ -297,7 +297,7 @@ int main() {
         std::vector<ThemeEntry> ord = loadThemes(dir); // default, zebra, zebra-2 (by name)
         std::swap(ord[0], ord[2]);
         check(saveThemeOrder(orderPath, ord), "saveThemeOrder");
-        { std::ofstream f(orderPath, std::ios::app); f << "ghost-theme\n"; } // an id that no longer exists
+        { std::ofstream f(orderPath, std::ios::app | std::ios::binary); f << "ghost-theme\n"; } // an id that no longer exists
         std::vector<ThemeEntry> re = loadThemes(dir);
         applyThemeOrder(re, loadThemeOrder(orderPath));
         check(re.size() == 3 && re[0].id == ord[0].id && re[1].id == ord[1].id && re[2].id == ord[2].id, "applyThemeOrder restores the saved order and ignores ghosts");

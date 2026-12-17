@@ -18,8 +18,10 @@ namespace {
 inline constexpr double TITLE_INK_OVER_BUTTON_W = 1.0;
 inline constexpr double TITLE_GAP_U             = 0.7;
 inline constexpr double TITLE_TOP_PAD_U         = 0.35;
-// A gap this long between two menu frames means the menu was left and came back: the hop clock restarts.
+// A gap this long between two menu frames means the menu was left and came back: the title's clock restarts.
 inline constexpr double TITLE_REENTRY_SECONDS   = 0.25;
+// "Balls" is rasterized again once its ends have moved this many pixels from the pose its texture holds.
+inline constexpr double TITLE_RERASTER_PX       = 1.0 / 32.0;
 
 // A raster as white-on-alpha pixels (two bytes each), so the tint is the displayed color, as with the
 // icon PNGs.
@@ -44,32 +46,38 @@ Texture2D rasterTexture(const title::Raster& r) {
 
 // The title mark in a frame `frameH` px tall with its top-left at (frameX, frameY), `clock` seconds into
 // the menu. Three rasters on one pixel grid, all drawn 1:1: the upper line with the fixed ball; "Balls",
-// rasterized again at each new scale while it swells and drawn as a strip of quads whose vertex alpha is
-// the ripple; and the bouncing ball, drawn once per trail echo and once solid at its own height.
+// rasterized again as its pose moves and drawn as a strip of quads whose vertex alpha is the ripple; and
+// the bouncing ball, drawn once per trail echo and once solid at its own height.
 void drawTitleMark(TitleTextures& t, int frameX, int frameY, int frameH, double clock, Color ink) {
     if (t.frameH != frameH || t.upper.id == 0 || t.lower.id == 0 || t.ball.id == 0) {   // first use, or a resize
         for (Texture2D* tex : { &t.upper, &t.lower, &t.ball }) {
             if (tex->id != 0) UnloadTexture(*tex);
             *tex = Texture2D{};
         }
-        const title::Raster up = title::rasterizeUpper(frameH), lo = title::rasterizeLower(frameH, 1.0);
+        const title::Raster up = title::rasterizeUpper(frameH), lo = title::rasterizeLower(frameH, 1.0, 0.0);
         const title::Raster ball = title::rasterizeBall(frameH);
         t.upper = rasterTexture(up);  t.upperX = up.x;  t.upperY = up.y;
         t.lower = rasterTexture(lo);  t.lowerX = lo.x;  t.lowerY = lo.y;
         t.ball = rasterTexture(ball); t.ballX = ball.x; t.ballY = ball.y;
         t.lowerScale = 1.0;
+        t.lowerTilt = 0.0;
         t.frameH = frameH;
     }
     if (t.upper.id == 0 || t.lower.id == 0 || t.ball.id == 0) return;
     const title::Pose pose = title::poseAt(clock);
 
-    const double scale = 1.0 + pose.swell;
-    if (scale != t.lowerScale) {   // exact outlines at the new size: sharper than stretching the texture
-        const title::Raster lo = title::rasterizeLower(frameH, scale);
+    // Exact outlines at each new pose are sharper than turning or stretching the texture. A pose within
+    // a sliver of a pixel of the one the texture holds reuses it, unless it is the designed pose itself.
+    const double halfInkPx = (title::INK_RIGHT - title::INK_LEFT) * 0.5 * frameH / title::FRAME_H;
+    const double moved = halfInkPx * (std::fabs(pose.lowerScale - t.lowerScale) + std::fabs(pose.lowerTilt - t.lowerTilt));
+    const bool designed = pose.lowerScale == 1.0 && pose.lowerTilt == 0.0;
+    if (moved > TITLE_RERASTER_PX || (moved > 0.0 && designed)) {
+        const title::Raster lo = title::rasterizeLower(frameH, pose.lowerScale, pose.lowerTilt);
         if (lo.w == t.lower.width && lo.h == t.lower.height) {
             const std::vector<unsigned char> px = grayAlpha(lo);
             UpdateTexture(t.lower, px.data());
-            t.lowerScale = scale;
+            t.lowerScale = pose.lowerScale;
+            t.lowerTilt = pose.lowerTilt;
         }
     }
 
@@ -282,7 +290,9 @@ void drawMainMenu(App& app, const Config& cfg, const Assets& assets, const Layou
         const double inkShare = (title::INK_RIGHT - title::INK_LEFT) / title::FRAME_W;
         const double wantH = btnW * TITLE_INK_OVER_BUTTON_W / inkShare * title::FRAME_H / title::FRAME_W;
         const int gap = (int)std::lround(lo.pxPerUnit * TITLE_GAP_U);
-        const int room = startY - gap - (int)std::lround(lo.pxPerUnit * TITLE_TOP_PAD_U);
+        // at its apex the bouncing ball rises above the frame's top: keep that much more room over it
+        const double overshoot = std::max(0.0, title::HOP_LIFT - (title::BALL_REST_Y - title::BALL_RADIUS)) / title::FRAME_H;
+        const int room = (int)((startY - gap - std::lround(lo.pxPerUnit * TITLE_TOP_PAD_U)) / (1.0 + overshoot));
         const int frameH = std::max(24, std::min((int)std::lround(wantH), room));
         const int frameW = (int)std::ceil(frameH * title::FRAME_W / title::FRAME_H);
         drawTitleMark(assets.title, (GetScreenWidth() - frameW) / 2, startY - gap - frameH, frameH, clock, P.text);

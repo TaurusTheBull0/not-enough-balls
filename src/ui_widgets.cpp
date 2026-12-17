@@ -67,8 +67,6 @@ void loadAssets(Assets& a) {
     a.exportIcon = loadIconTexture("assets/export.png");
     a.play       = loadIconTexture("assets/play.png");
     a.pause      = loadIconTexture("assets/pause.png");
-    a.forward    = loadIconTexture("assets/forward.png"); // Debug next-round (triangle fallback if missing)
-    a.reverse    = loadIconTexture("assets/reverse.png"); // Debug prev-round (triangle fallback if missing)
     a.importIcon = loadIconTexture("assets/import.png");
     a.grid       = loadIconTexture("assets/grid.png");
     a.list       = loadIconTexture("assets/list.png");
@@ -80,7 +78,7 @@ void loadAssets(Assets& a) {
 
 void unloadAssets(Assets& a) {
     for (Texture2D* t : { &a.sprint, &a.fast, &a.hamburger, &a.back, &a.title.upper, &a.title.lower, &a.title.ball,
-                          &a.favorite, &a.del, &a.exportIcon, &a.play, &a.pause, &a.forward, &a.reverse,
+                          &a.favorite, &a.del, &a.exportIcon, &a.play, &a.pause,
                           &a.importIcon, &a.grid, &a.list, &a.edit, &a.copy, &a.save, &a.reset }) {
         if (t->id != 0) UnloadTexture(*t);
         *t = Texture2D{};

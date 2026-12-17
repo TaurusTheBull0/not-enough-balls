@@ -7,9 +7,7 @@
 // (ties: spawns before collisions, then lower ball id). It shares only the collision primitive
 // (firstBlockHit) and the record reader with the engine -- no Path, no prefix sharing, no heap.
 //
-// Build (from the repo root):
-//   g++ -std=c++17 -O2 -Isrc src/physics.cpp src/game.cpp src/game_log.cpp tests/sim_oracle.cpp -o build/sim_oracle
-// Run:
+// Built by CMake with NEB_SIM_CHECKS defined (cmake --build build). Run from the repo root:
 //   build/sim_oracle [--engine frame|sprint] [--dt 0.025] [--tol 0] [--round N] [--max-report 10]
 //                    [--trace] tests/fixtures/*.json
 //   --tol 0 (default): every event must match EXACTLY (kind, ball, block, time, position, path time).

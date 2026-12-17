@@ -1,9 +1,7 @@
 // volley_stats -- how much work the shared-path engine does per volley, measured on recorded games
 // (or on a synthetic high-score board). raylib-free.
 //
-// Build (from the repo root):
-//   g++ -std=c++17 -O2 -Isrc src/physics.cpp src/game.cpp src/game_log.cpp tests/volley_stats.cpp -o build/volley_stats
-// Run:
+// Built by CMake (cmake --build build). Run from the repo root:
 //   build/volley_stats [--dt 0.025 | --dt 0 (sprint)] [--every N] tests/fixtures/not_enough_balls_game_10.json ...
 //       per fired round: balls, blocks broken, traces (computeBallPath calls), peak live paths,
 //       prefix collisions copied, events processed, update() calls, peak balls in flight

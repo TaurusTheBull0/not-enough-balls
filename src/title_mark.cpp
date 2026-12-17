@@ -2,91 +2,114 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <utility>
 #include "Vec2D.h"   // NEB_PI
 
 namespace title {
 namespace {
 
-// The letters as absolute SVG path data (M L H V Q Z) in the reference frame. They are outlines of
-// Geist (weight 735 for the upper line, 260 for "Balls"), Copyright 2024 The Geist Project Authors,
-// SIL Open Font License 1.1. The two o's are not letters here: they are the balls.
+// The letters as absolute SVG path data (M L H V Q Z) in the reference frame. The two o's are not
+// letters here: they are the balls.
+// @font
+// Outlines of Saira, wdth 96 (weight 797 for the upper line, 350 for "Balls"),
+// Copyright 2020 The Saira Project Authors, SIL Open Font License 1.1.
 const char* const UPPER_LETTERS[] = {
+// @upper
     // N
-    "M35.69 236.37V35.51H84.61L162.3 169.58V35.51H207.48V236.37H158L80.87 107.21V236.37Z",
+    "M39.19 259.86V55.62H98.81L148.95 149.68H150.75V55.62H206.62V259.86H152.61L96.65 152.92H95.07"
+    "V259.86Z",
     // t
-    "M471.79 236.37Q447.82 236.37 436.64 225.23Q425.46 214.09 425.46 189.93V48.89H470.07V184.44"
-    "Q470.07 195.38 474.7 199.44Q479.32 203.49 488.84 203.49H509.96V236.37ZM400.74 117.41V84.54"
-    "H509.96V117.41Z",
+    "M425.97 259.86V147.95H401.02V108.46H425.97V64.53H480.65V108.46H510.96V147.95H480.65V259.86Z",
     // E
-    "M589.15 236.37V35.51H730.48V73.11H634.32V117.04H727.09V154.27H634.32V198.77H732.74V236.37Z",
+    "M596.91 259.86V55.62H736.37V99.42H655.29V135.21H723.35V178.25H655.29V216.06H736.37V259.86Z",
     // n
-    "M757.19 236.37V84.54H797.36L799.16 129.74L793.67 128.52Q795.75 111.05 802.72 100.72"
-    "Q809.7 90.39 820.12 85.76Q830.54 81.14 843.09 81.14Q859.4 81.14 870.95 88.21"
-    "Q882.51 95.28 888.69 108.15Q894.87 121.02 894.87 138.76V236.37H850.25V153.7"
-    "Q850.25 141.73 848.33 133.39Q846.4 125.05 841.51 120.67Q836.62 116.29 827.95 116.29"
-    "Q815.25 116.29 808.52 125.95Q801.8 135.61 801.8 153.7V236.37Z",
+    "M760.51 259.86V108.46H812.19L813.37 126.07H816.12Q820.7 118.38 827.05 114.05"
+    "Q833.41 109.73 841 107.91Q848.59 106.09 856.4 106.09Q870.59 106.09 879.1 109.82"
+    "Q887.61 113.56 891.96 120.92Q896.31 128.28 897.75 139.17Q899.19 150.05 899.19 164.43V259.86"
+    "H845.31V179.53Q845.31 168.73 844.88 162.63Q844.44 156.52 843.03 153.69"
+    "Q841.62 150.86 838.56 150.13Q835.5 149.4 830.4 149.4Q824.89 149.4 821.55 150.52"
+    "Q818.2 151.63 816.76 154.89Q815.32 158.15 814.86 164.37Q814.39 170.58 814.39 180.83V259.86Z",
     // u
-    "M1140.81 239.76Q1117.33 239.76 1104.08 224.63Q1090.83 209.49 1090.83 182.33V84.54H1135.44V171.84"
-    "Q1135.44 188.89 1140.67 196.75Q1145.89 204.61 1156.89 204.61Q1169.41 204.61 1176.18 196"
-    "Q1182.96 187.38 1182.96 169.76V84.54H1227.57V236.37H1187.12L1185.79 191.92L1191.18 192.95"
-    "Q1188.17 216.26 1175.44 228.01Q1162.71 239.76 1140.81 239.76Z",
+    "M1139.17 262.23Q1125.01 262.23 1116.48 258.48Q1107.94 254.72 1103.58 247.33"
+    "Q1099.22 239.93 1097.8 229.06Q1096.38 218.19 1096.38 203.89V108.46H1150.26V188.79"
+    "Q1150.26 199.61 1150.7 205.74Q1151.13 211.87 1152.55 214.69Q1153.97 217.52 1157.05 218.22"
+    "Q1160.13 218.92 1165.24 218.92Q1170.87 218.92 1174.09 217.88Q1177.32 216.84 1178.77 213.64"
+    "Q1180.23 210.45 1180.7 204.18Q1181.18 197.91 1181.18 187.49V108.46H1235.06V259.86H1183.37"
+    "L1182.2 242.25H1179.47Q1175.13 249.85 1168.72 254.23Q1162.32 258.62 1154.75 260.42"
+    "Q1147.18 262.23 1139.17 262.23Z",
     // g
-    "M1324 282.2Q1301.62 282.2 1286.81 276.82Q1271.99 271.45 1263.41 261.83"
-    "Q1254.83 252.21 1251.34 239.77L1297.09 236.55Q1299.34 243.61 1305.32 247.61"
-    "Q1311.29 251.6 1324 251.6Q1338.49 251.6 1346.26 244.54Q1354.02 237.47 1354.02 221.82V206.4"
-    "Q1348.65 216.76 1336.77 223.08Q1324.88 229.39 1310.17 229.39Q1291.6 229.39 1277.22 220.25"
-    "Q1262.84 211.1 1254.78 194.5Q1246.72 177.91 1246.72 155.55Q1246.72 133.67 1254.73 116.93"
-    "Q1262.75 100.19 1277.03 90.67Q1291.32 81.14 1309.8 81.14Q1326.59 81.14 1337.95 88.5"
-    "Q1349.3 95.85 1355.15 107.92V84.54H1399.01V220.88Q1399.01 241.45 1389.48 255.08"
-    "Q1379.95 268.71 1363.06 275.45Q1346.17 282.2 1324 282.2ZM1323.63 197.1"
-    "Q1337.74 197.1 1346.03 186.03Q1354.31 174.96 1354.4 155.17Q1354.5 142.08 1350.78 132.7"
-    "Q1347.06 123.33 1340.14 118.29Q1333.23 113.25 1323.63 113.25Q1308.94 113.25 1300.8 124.7"
-    "Q1292.65 136.14 1292.65 155.17Q1292.65 174.39 1301.08 185.74Q1309.51 197.1 1323.63 197.1Z",
+    "M1321.14 320.92Q1311.54 320.92 1301.47 320.39Q1291.4 319.86 1282.68 318.92"
+    "Q1273.97 317.99 1267.85 316.88V281.11Q1274.03 281.19 1280.48 281.27"
+    "Q1286.92 281.34 1293.61 281.38Q1300.3 281.42 1306.82 281.42Q1320.2 281.42 1327.58 280.6"
+    "Q1334.96 279.78 1338.3 276.95Q1341.63 274.13 1342.45 268.35Q1343.26 262.56 1343.26 252.66V240.31"
+    "H1340.65Q1336.24 247.62 1330.31 251.53Q1324.37 255.44 1317.34 256.84"
+    "Q1310.31 258.23 1302.24 258.23Q1289.73 258.23 1280.91 254.6Q1272.08 250.96 1266.45 242.42"
+    "Q1260.82 233.87 1258.25 219.15Q1255.68 204.42 1255.68 182.06Q1255.68 159.4 1258.31 144.61"
+    "Q1260.94 129.82 1266.51 121.46Q1272.09 113.11 1280.82 109.6Q1289.56 106.09 1301.8 106.09"
+    "Q1309.79 106.09 1317.29 107.66Q1324.78 109.23 1331.01 113.56Q1337.24 117.88 1341.37 126.04"
+    "H1344.27L1345.45 108.46H1397.14V242.88Q1397.14 262.4 1395.27 277.02"
+    "Q1393.39 291.64 1386.15 301.37Q1378.9 311.09 1363.59 316Q1348.28 320.92 1321.14 320.92Z"
+    "M1326.49 215.47Q1333.41 215.47 1336.69 213.86Q1339.97 212.25 1341.27 207.06"
+    "Q1342.59 203.05 1342.92 197.04Q1343.26 191.04 1343.26 182.35Q1343.26 174.13 1343.01 168.14"
+    "Q1342.77 162.15 1341.51 158.56Q1340.24 152.55 1336.85 150.83Q1333.47 149.12 1326.49 149.12"
+    "Q1320.36 149.12 1316.92 149.98Q1313.49 150.84 1311.92 153.96Q1310.35 157.08 1309.88 163.81"
+    "Q1309.41 170.54 1309.41 182.35Q1309.41 194.14 1309.89 200.86Q1310.36 207.59 1311.93 210.67"
+    "Q1313.5 213.76 1316.94 214.62Q1320.37 215.47 1326.49 215.47Z",
     // h
-    "M1426.63 236.37V35.51H1471.24V120.1L1465.38 120.29Q1467.45 106.9 1474.15 98.31"
-    "Q1480.84 89.73 1490.84 85.43Q1500.83 81.14 1512.72 81.14Q1529.79 81.14 1541.25 88.45"
-    "Q1552.71 95.76 1558.51 108.82Q1564.31 121.88 1564.31 138.76V236.37H1519.69V149.15"
-    "Q1519.69 132.87 1514.66 124.58Q1509.63 116.29 1497.77 116.29Q1485.35 116.29 1478.3 124.86"
-    "Q1471.24 133.43 1471.24 150.38V236.37Z",
+    "M1422.13 259.86V39.3H1476.01V125.69H1478.68Q1483.25 118.11 1489.43 113.87"
+    "Q1495.62 109.63 1503.07 107.9Q1510.53 106.16 1518.13 106.16Q1532.33 106.16 1540.78 109.86"
+    "Q1549.23 113.56 1553.58 120.92Q1557.93 128.28 1559.37 139.17Q1560.81 150.05 1560.81 164.43"
+    "V259.86H1506.93V179.53Q1506.93 168.73 1506.5 162.63Q1506.06 156.52 1504.65 153.69"
+    "Q1503.24 150.86 1500.18 150.13Q1497.12 149.4 1492.02 149.4Q1486.51 149.4 1483.16 150.52"
+    "Q1479.82 151.63 1478.38 154.89Q1476.94 158.15 1476.47 164.37Q1476.01 170.58 1476.01 180.83"
+    "V259.86Z",
 };
 const char* const LOWER_LETTERS[] = {
+// @lower
     // B
-    "M35.69 847.39V308.95H211.18Q304.61 308.95 351.33 344.37Q398.04 379.78 398.04 453.44"
-    "Q398.04 489.04 381.99 516.46Q365.94 543.89 337.17 559.39Q308.4 574.88 269.37 574.88"
-    "L268.97 570.33Q339.39 570.33 380.09 606.23Q420.79 642.13 420.79 701.63"
-    "Q420.79 774.13 375.14 810.76Q329.49 847.39 241.51 847.39ZM81.8 802.8H241.51"
-    "Q305.72 802.8 339.04 776.86Q372.36 750.93 372.36 699.61Q372.36 652.54 337.63 625.47"
-    "Q302.89 598.39 241.51 598.39H81.8ZM81.8 553.8H211.18Q277.76 553.8 313.69 528.07"
-    "Q349.61 502.33 349.61 455.06Q349.61 404.1 315.18 378.82Q280.75 353.54 211.18 353.54H81.8Z",
+    "M39.19 934.45V396.29H273.45Q325.21 396.29 355.36 412.85Q385.52 429.41 398.36 459.49"
+    "Q411.2 489.57 411.2 531.16Q411.2 565.88 402.05 591.92Q392.9 617.96 373.18 634.62"
+    "Q353.46 651.29 321.37 657.88V661Q360.95 667.92 381.53 686.95Q402.11 705.98 409.52 733.22"
+    "Q416.93 760.45 416.93 792.98Q416.93 821.4 410.81 847.07Q404.68 872.73 388.8 892.2"
+    "Q372.93 911.66 344.12 923.06Q315.31 934.45 269.66 934.45ZM96.05 885.03H258.85"
+    "Q297.81 885.03 319.87 874.85Q341.93 864.68 350.97 842.58Q360.02 820.48 360.02 785.98"
+    "Q360.02 750.62 349.95 728.74Q339.88 706.86 317.83 696.73Q295.77 686.61 258.85 686.61H96.05Z"
+    "M96.05 636.91H256.02Q289.14 636.91 310.81 626.36Q332.47 615.81 343.38 594.46"
+    "Q354.29 573.11 354.29 541.78Q354.29 507.66 345.86 486.6Q337.43 465.53 316.16 455.79"
+    "Q294.88 446.04 256.02 446.04H96.05Z",
     // a
-    "M615.64 856.49Q555.58 856.49 519.33 827.32Q483.08 798.15 483.08 747.99"
-    "Q483.08 699.26 515.36 670.56Q547.64 641.87 607.6 630.8L759.02 602.49Q759.02 538.58 732.3 508.96"
-    "Q705.58 479.33 651.44 479.33Q603.36 479.33 574.84 502.33Q546.33 525.34 537.58 568.01"
-    "L489.9 564.12Q500.93 505.11 542.76 470.74Q584.6 436.36 651.44 436.36Q725.25 436.36 764.43 478.37"
-    "Q803.61 520.38 803.61 600.16V847.39H763.67L761.05 753.25L767.52 754.77"
-    "Q760.08 784.14 738.14 807.12Q716.2 830.1 684.4 843.29Q652.6 856.49 615.64 856.49ZM619.59 815.94"
-    "Q661.55 815.94 692.82 798.98Q724.09 782.02 741.56 752.8Q759.02 723.57 759.02 687.02V642.28"
-    "L617.26 669.02Q573.12 677.31 551.56 695.51Q530 713.72 530 744.05Q530 778.48 553.63 797.21"
-    "Q577.27 815.94 619.59 815.94Z",
+    "M638.62 940.7Q594.98 940.7 566.06 930.94Q537.14 921.17 523.08 896.04Q509.01 870.9 509.01 825.17"
+    "Q509.01 780.38 519.26 754.68Q529.51 728.99 555.05 718.1Q580.58 707.21 626.26 707.21"
+    "Q635.11 707.21 651.85 707.57Q668.58 707.93 690.03 708.55Q711.47 709.17 733.28 709.59"
+    "Q755.1 710 773.88 710.78V682.79Q773.88 645.24 769.43 623.73Q764.98 602.21 752.2 591.75"
+    "Q739.43 581.28 715.57 578.4Q691.71 575.51 653.2 575.51Q636.68 575.51 614.26 576.88"
+    "Q591.85 578.26 570.45 580.05Q549.05 581.84 534.7 584.35V539.64Q562.35 534.67 597.91 531.96"
+    "Q633.47 529.26 671.96 529.26Q711.81 529.26 739.41 533.95Q767.01 538.64 784.62 549.13"
+    "Q802.23 559.62 811.39 577.36Q820.56 595.09 824.18 620.82Q827.8 646.54 827.8 681.58V934.45H780.04"
+    "L777.29 876.3H773.22Q762.08 904.57 739.98 918.49Q717.89 932.41 691.11 936.55"
+    "Q664.34 940.7 638.62 940.7ZM655.92 895.29Q678.96 895.29 699.13 892.64Q719.3 890 734.65 881.68"
+    "Q750 873.36 758.04 856.59Q766.64 838.34 770.26 818.05Q773.88 797.76 773.88 771.22V747.47H640.3"
+    "Q608.67 747.47 591.65 752.7Q574.63 757.93 568.34 773.74Q562.04 789.55 562.04 821.46"
+    "Q562.04 851.74 569.3 867.82Q576.56 883.91 596.93 889.6Q617.31 895.29 655.92 895.29Z",
     // l
-    "M982.64 847.39Q949.52 847.39 930.36 830.6Q911.2 813.82 911.2 778.63V308.95H955.79V775.8"
-    "Q955.79 791.12 964.19 799.33Q972.58 807.55 988.96 807.55H1018.89V847.39Z",
+    "M942.9 934.45V353.26H996.81V934.45Z",
     // l
-    "M1157.06 847.39Q1123.95 847.39 1104.79 830.6Q1085.63 813.82 1085.63 778.63V308.95H1130.22V775.8"
-    "Q1130.22 791.12 1138.61 799.33Q1147 807.55 1163.38 807.55H1193.31V847.39Z",
+    "M1113.42 934.45V353.26H1167.33V934.45Z",
     // s
-    "M1414.71 856.49Q1361.11 856.49 1324.46 839.4Q1287.81 822.31 1268.24 792.48"
-    "Q1248.67 762.66 1245.99 724.99L1292.56 721.15Q1296.85 762.86 1326.23 788.19"
-    "Q1355.6 813.52 1414.71 813.52Q1464.86 813.52 1491.12 796.53Q1517.39 779.54 1517.39 744.66"
-    "Q1517.39 725.9 1509.65 712.63Q1501.92 699.36 1477.5 689.27Q1453.08 679.18 1403.63 670.54"
-    "Q1347.51 660.28 1317.08 645.23Q1286.64 630.19 1275.17 608.33Q1263.69 586.46 1263.69 555.67"
-    "Q1263.69 502.54 1302.44 469.45Q1341.19 436.36 1408.69 436.36Q1460 436.36 1492.69 453.87"
-    "Q1525.38 471.39 1542.46 499.73Q1559.55 528.07 1564.05 560.68L1517.49 565.23"
-    "Q1515.26 542.73 1503.81 523.04Q1492.36 503.34 1469.28 491.34Q1446.2 479.33 1407.88 479.33"
-    "Q1361.11 479.33 1335.86 499.38Q1310.61 519.42 1310.61 554.05Q1310.61 576.96 1319.28 591.42"
-    "Q1327.95 605.88 1350.7 614.9Q1373.45 623.93 1415.06 631.05Q1473.15 640.56 1505.81 655.19"
-    "Q1538.47 669.83 1551.39 691.5Q1564.31 713.16 1564.31 743.95Q1564.31 797.89 1523.58 827.19"
-    "Q1482.86 856.49 1414.71 856.49Z",
+    "M1419.65 940.7Q1398.77 940.7 1374.01 939.36Q1349.26 938.03 1325.69 935.9"
+    "Q1302.11 933.78 1283.35 931.16V886.11Q1302.52 888.23 1319.5 889.79Q1336.48 891.36 1352.77 892.37"
+    "Q1369.06 893.37 1385.3 893.94Q1401.54 894.51 1419.43 894.51Q1458.95 894.51 1477.78 887.71"
+    "Q1496.6 880.92 1502.63 865.75Q1508.67 850.58 1508.67 826.09Q1508.67 797.99 1504.58 785.2"
+    "Q1500.5 772.41 1489.65 768.13Q1478.81 763.85 1457.46 761.44L1355.34 750.13"
+    "Q1321.12 745.94 1302.91 734.58Q1284.7 723.21 1278.02 701.22Q1271.33 679.23 1271.33 645.18"
+    "Q1271.33 606.25 1281.57 582.99Q1291.8 559.74 1311.31 548.14Q1330.82 536.54 1358.68 532.9"
+    "Q1386.54 529.26 1421.06 529.26Q1440.45 529.26 1462.02 530.6Q1483.58 531.94 1504.06 534.2"
+    "Q1524.53 536.46 1539.8 539.87V584.63Q1520.42 581.33 1500.58 579.35Q1480.74 577.37 1460.16 576.42"
+    "Q1439.59 575.46 1417.52 575.46Q1387.87 575.46 1366.83 579.2Q1345.8 582.94 1334.8 596.78"
+    "Q1323.8 610.61 1323.8 641.86Q1323.8 666.35 1327.67 678.73Q1331.54 691.11 1342.53 695.9"
+    "Q1353.52 700.69 1373.94 703.11L1477.57 714.52Q1509.17 717.66 1527.19 726.68"
+    "Q1545.22 735.7 1553.01 758.02Q1560.81 780.35 1560.81 825.04Q1560.81 860.99 1552.35 883.69"
+    "Q1543.89 906.38 1526.19 918.8Q1508.49 931.22 1481.98 935.96Q1455.48 940.7 1419.65 940.7Z",
 };
 
 inline constexpr double FLATTEN_TOLERANCE_PX = 0.01;   // a curve's chords stay this close to it
@@ -166,11 +189,12 @@ struct Accum {
     }
 };
 
-// Design units -> raster pixels: p * k + (bx, by).
+// Design units -> raster pixels, any affine map: x' = a x + b y + tx, y' = c x + d y + ty.
 struct Map {
-    double k, bx, by;
-    Pt operator()(double x, double y) const { return Pt{ x * k + bx, y * k + by }; }
+    double a, b, c, d, tx, ty;
+    Pt operator()(double x, double y) const { return Pt{ a * x + b * y + tx, c * x + d * y + ty }; }
 };
+Map uniform(double s) { return Map{ s, 0.0, 0.0, s, 0.0, 0.0 }; }
 
 // One quadratic Bezier as chords: n segments keep the curve within |p0 - 2 p1 + p2| / (4 n^2).
 void addQuad(Accum& acc, Pt p0, Pt p1, Pt p2) {
@@ -188,9 +212,10 @@ void addQuad(Accum& acc, Pt p0, Pt p1, Pt p2) {
 }
 
 // Absolute M / L / H / V / Q / Z path data through `m` into `acc`. After an M, further coordinate
-// pairs are lines, as in SVG. H and V carry one design coordinate, so they are mapped on their axis.
+// pairs are lines, as in SVG. The current point is kept in design units, because H and V carry one
+// design coordinate each and the map may turn the axes.
 void addPath(Accum& acc, const char* d, const Map& m) {
-    Pt cur{ 0.0, 0.0 }, start{ 0.0, 0.0 };
+    double x = 0.0, y = 0.0, startX = 0.0, startY = 0.0;
     char cmd = 0;
     const char* p = d;
     auto number = [&p]() {
@@ -199,25 +224,25 @@ void addPath(Accum& acc, const char* d, const Map& m) {
         p = end;
         return v;
     };
+    auto lineTo = [&](double nx, double ny) { acc.edge(m(x, y), m(nx, ny)); x = nx; y = ny; };
     while (*p != '\0') {
         const char ch = *p;
         if (ch == ' ' || ch == ',') { ++p; continue; }
         if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z')) {
             cmd = ch;
             ++p;
-            if (cmd == 'Z') { acc.edge(cur, start); cur = start; }
+            if (cmd == 'Z') lineTo(startX, startY);
             continue;
         }
         switch (cmd) {
-            case 'M': { const double x = number(), y = number(); cur = start = m(x, y); cmd = 'L'; break; }
-            case 'L': { const double x = number(), y = number(); const Pt q = m(x, y); acc.edge(cur, q); cur = q; break; }
-            case 'H': { const Pt q{ number() * m.k + m.bx, cur.y }; acc.edge(cur, q); cur = q; break; }
-            case 'V': { const Pt q{ cur.x, number() * m.k + m.by }; acc.edge(cur, q); cur = q; break; }
+            case 'M': { x = startX = number(); y = startY = number(); cmd = 'L'; break; }
+            case 'L': { const double nx = number(), ny = number(); lineTo(nx, ny); break; }
+            case 'H': { lineTo(number(), y); break; }
+            case 'V': { lineTo(x, number()); break; }
             case 'Q': {
                 const double x1 = number(), y1 = number(), x2 = number(), y2 = number();
-                const Pt c = m(x1, y1), q = m(x2, y2);
-                addQuad(acc, cur, c, q);
-                cur = q;
+                addQuad(acc, m(x, y), m(x1, y1), m(x2, y2));
+                x = x2; y = y2;
                 break;
             }
             default: ++p; break;   // not a command this data uses: skip the character
@@ -265,34 +290,45 @@ double heightAt(double clock) {
 
 static_assert(HOP_AIR + THUMP_AIR + TRAIL[TRAIL_COUNT - 1].lag < HOP_INTERVAL, "a bounce and its trail must end before the next launch");
 static_assert(HOP_AIR + SWELL_ATTACK + SWELL_DECAY < HOP_INTERVAL && HOP_AIR + RIPPLE_LIFE < HOP_INTERVAL,
-              "the lower line must be back at rest before the next landing");
+              "the landing's swell and ripple must be over before the next landing");
+static_assert(SWAY_PERIOD > 0.0 && BREATH_PERIOD > 0.0, "the rock and the breath need a period");
 
 } // namespace
 
 Raster rasterizeUpper(int frameH) {
     frameH = std::max(1, frameH);
     const double s = frameH / FRAME_H;
-    // rows down to the top of the lower line: everything the upper line can reach
-    const int h = std::min(frameH, static_cast<int>(std::floor(LOWER_TOP * s)));
+    // rows down to just under the upper line's lowest ink
+    const int h = std::min(frameH, static_cast<int>(std::ceil(UPPER_BOTTOM * s)) + 1);
     Accum acc(static_cast<int>(std::ceil(FRAME_W * s)), std::max(1, h));
-    const Map m{ s, 0.0, 0.0 };
+    const Map m = uniform(s);
     for (const char* letter : UPPER_LETTERS) addPath(acc, letter, m);
     addDisc(acc, BALL1_X * s, BALL_REST_Y * s, BALL_RADIUS * s);
     return acc.resolve(0, 0);
 }
 
-Raster rasterizeLower(int frameH, double scale) {
+Raster rasterizeLower(int frameH, double scale, double tilt) {
     frameH = std::max(1, frameH);
     const double s = frameH / FRAME_H;
-    // one rectangle for every scale the swell can reach, plus a pixel of clear border
-    const double grow = 1.0 + std::max(0.0, SWELL_AMOUNT);
-    const int x0 = static_cast<int>(std::floor((LOWER_CENTER_X + (INK_LEFT - LOWER_CENTER_X) * grow) * s)) - 1;
-    const int x1 = static_cast<int>(std::ceil((LOWER_CENTER_X + (INK_RIGHT - LOWER_CENTER_X) * grow) * s)) + 1;
-    const int y0 = static_cast<int>(std::floor((LOWER_CENTER_Y + (LOWER_TOP - LOWER_CENTER_Y) * grow) * s)) - 1;
-    const int y1 = static_cast<int>(std::ceil((LOWER_CENTER_Y + (LOWER_BOTTOM - LOWER_CENTER_Y) * grow) * s)) + 1;
+    // One rectangle for every pose: the word's box at its largest scale, turned as far as it rocks,
+    // plus a pixel of clear border.
+    const double grow = (1.0 + std::max(0.0, BREATH_AMOUNT)) * (1.0 + std::max(0.0, SWELL_AMOUNT));
+    const double reach = std::fabs(SWAY_DEGREES) * NEB_PI / 180.0;
+    const double halfW = (INK_RIGHT - INK_LEFT) / 2.0, halfH = (LOWER_BOTTOM - LOWER_TOP) / 2.0;
+    const double extX = grow * (halfW * std::cos(reach) + halfH * std::sin(reach));
+    const double extY = grow * (halfW * std::sin(reach) + halfH * std::cos(reach));
+    const int x0 = static_cast<int>(std::floor((LOWER_CENTER_X - extX) * s)) - 1;
+    const int x1 = static_cast<int>(std::ceil((LOWER_CENTER_X + extX) * s)) + 1;
+    const int y0 = static_cast<int>(std::floor((LOWER_CENTER_Y - extY) * s)) - 1;
+    const int y1 = static_cast<int>(std::ceil((LOWER_CENTER_Y + extY) * s)) + 1;
     scale = std::clamp(scale, 0.5, grow);
+    tilt = std::clamp(tilt, -reach, reach);
     Accum acc(std::max(1, x1 - x0), std::max(1, y1 - y0));
-    const Map m{ s * scale, s * LOWER_CENTER_X * (1.0 - scale) - x0, s * LOWER_CENTER_Y * (1.0 - scale) - y0 };
+    // p' = s * (C + scale * R(tilt) * (p - C)) - origin, with y down (a positive tilt lowers the right end)
+    const double cs = std::cos(tilt) * scale * s, sn = std::sin(tilt) * scale * s;
+    const Map m{ cs, -sn, sn, cs,
+                 s * LOWER_CENTER_X - (cs * LOWER_CENTER_X - sn * LOWER_CENTER_Y) - x0,
+                 s * LOWER_CENTER_Y - (sn * LOWER_CENTER_X + cs * LOWER_CENTER_Y) - y0 };
     for (const char* letter : LOWER_LETTERS) addPath(acc, letter, m);
     return acc.resolve(x0, y0);
 }
@@ -309,8 +345,12 @@ Raster rasterizeBall(int frameH) {
 
 Pose poseAt(double clock) {
     Pose pose;
+    if (!(clock >= 0.0)) clock = 0.0;   // also catches a NaN clock
     pose.lift = heightAt(clock);
     for (int i = 0; i < TRAIL_COUNT; ++i) pose.trail[i] = heightAt(clock - TRAIL[i].lag);
+    // the rock and the breath: two sines that start from the designed pose
+    pose.lowerTilt = SWAY_DEGREES * NEB_PI / 180.0 * std::sin(2.0 * NEB_PI * clock / SWAY_PERIOD);
+    const double breath = 1.0 + BREATH_AMOUNT * std::sin(2.0 * NEB_PI * clock / BREATH_PERIOD);
     const double t = sinceLaunch(clock);
     if (t >= HOP_AIR) {
         pose.sinceLanding = t - HOP_AIR;
@@ -318,6 +358,7 @@ Pose poseAt(double clock) {
         const double fall = 1.0 - smoothstep(SWELL_ATTACK, SWELL_ATTACK + SWELL_DECAY, pose.sinceLanding);
         pose.swell = SWELL_AMOUNT * rise * fall;
     }
+    pose.lowerScale = breath * (1.0 + pose.swell);
     return pose;
 }
 

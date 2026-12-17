@@ -30,7 +30,7 @@ void loadSettings(Config& cfg) {
     if (readNum(s, "\"speedMultiplier\":", v))     cfg.speedMultiplier     = clampNum(v, R.speedMultiplier, def.speedMultiplier);
     if (readNum(s, "\"ffPerScore\":", v))          cfg.ffPerScore          = clampNum(v, R.ffPerScore, def.ffPerScore);
     if (readNum(s, "\"sprintUnlockSeconds\":", v)) cfg.sprintUnlockSeconds = clampNum(v, R.sprintUnlockSeconds, def.sprintUnlockSeconds);
-    // ("sprintDtStep" in older files is deliberately ignored — it is no longer a setting.)
+    // (A "sprintDtStep" key in an old settings file is ignored: it is not a setting.)
     if (readNum(s, "\"sprintMaxIters\":", v))
         cfg.sprintMaxIters = (int)std::lround(clampNum(v, R.sprintMaxIters, (double)def.sprintMaxIters));
     if (readNum(s, "\"soundVolume\":", v))
@@ -74,7 +74,7 @@ void loadSettings(Config& cfg) {
 }
 
 void saveSettings(const Config& cfg) {
-    std::ofstream ofs(cfg.settingsPath, std::ios::trunc);
+    std::ofstream ofs(cfg.settingsPath, std::ios::trunc | std::ios::binary);
     if (!ofs) return;
     ofs << std::setprecision(17) << std::boolalpha;
     ofs << "{\"version\":1"

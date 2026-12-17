@@ -20,7 +20,7 @@ class Renderer;
 
 enum class Screen { MainMenu, InGame, Customization, Settings, GameOver, History, Replay, Debug, ThemeEditor };
 
-// Immutable-per-run configuration (was the block of constants at the top of main()).
+// Immutable-per-run configuration.
 struct Config {
     Vec2D<int>    windowDim{800, 1650};
     double        marginLeftU = 0.0, marginRightU = 0.0, marginTopU = 2.0, marginBottomU = 2.0;
@@ -83,7 +83,7 @@ struct Config {
     std::string debugSourcePath = "tests/fixtures/not_enough_balls_game_4.json";
 };
 
-// Per-frame derived layout (was main()'s transform-recompute block). raylib-free: the caller
+// Per-frame derived layout. raylib-free: the caller
 // samples GetScreenWidth/Height() once and passes the dims in.
 struct Layout {
     Vec2D<int> winDim;
@@ -300,7 +300,7 @@ struct ThemeEditorState {
     Toast toast;                          // save / export feedback
 };
 
-// All mutable session/UI state (was the scattered locals in main()).
+// All mutable session/UI state.
 struct App {
     // Active color theme + its resolved palette. Declared FIRST: every Renderer below holds pointers to
     // these (Renderer(Game&, const Theme&, const Palette&)), so they must outlive the renderers.

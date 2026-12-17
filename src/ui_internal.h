@@ -54,7 +54,7 @@ Rectangle speedIconRect(const std::function<Vec2D<int>(const Vec2D<double>&)>& v
 //   scrollPress  on the press that starts a drag -- it also catches a list that is still gliding
 //   scrollDrag   every frame the finger is down (rubber-bands past either end)
 //   scrollRelease on the release, after using scrollWasTap to decide tap-vs-drag
-//   scrollUpdate once per frame AFTER all input, in place of the old clamp: it advances the glide,
+//   scrollUpdate once per frame AFTER all input, in place of any clamp: it advances the glide,
 //                absorbs it at the ends and springs back inside.
 // `viewportH` is the visible height of the list; the rubber-band distance scales with it.
 void scrollPress(Scroll& s, float mouseY);
@@ -71,13 +71,12 @@ std::string fitText(const char* text, int fontSize, float spacing, float maxW);
 void drawHSlider(Rectangle track, double frac, int knobR, const RlPalette& P);
 
 // The discrete round scrubber the Replay viewer and the Debug page share (defined in ui_history.cpp):
-// the track + knob centered on `sliderCY`, prev/next arrow buttons at the window edges (reverse.png /
-// forward.png, apex triangles while the art is absent, dimmed at the ends), click / drag on the track,
-// and the Left / Right keys. Draws first, then handles input unless `inputEnabled` is false (a modal is
-// up). `round` is the caller's round index (clamped to [0, n-1] for drawing); `pressedArrow` (-1 none,
-// 0 prev, 1 next) and `sliderDragging` are the caller's latches. Returns true when `round` changed this
-// frame — the caller sets its needs-apply flag.
-bool drawRoundScrubber(const Assets& assets, const Layout& lo, int sliderCY, int n, int& round,
+// the track + knob centered on `sliderCY`, prev/next arrow buttons at the window edges (apex triangles,
+// dimmed at the ends), click / drag on the track, and the Left / Right keys. Draws first, then handles
+// input unless `inputEnabled` is false (a modal is up). `round` is the caller's round index (clamped to
+// [0, n-1] for drawing); `pressedArrow` (-1 none, 0 prev, 1 next) and `sliderDragging` are the caller's
+// latches. Returns true when `round` changed this frame — the caller sets its needs-apply flag.
+bool drawRoundScrubber(const Layout& lo, int sliderCY, int n, int& round,
                        int& pressedArrow, bool& sliderDragging, bool inputEnabled, const RlPalette& P);
 
 // ── Preview scenes (the hub's cards + the Theme Editor's collapsing header) ─────────────────────

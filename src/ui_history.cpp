@@ -295,7 +295,7 @@ void drawHistory(App& app, const Config& cfg, const Assets& assets, const Layout
     }
 }
 
-bool drawRoundScrubber(const Assets& assets, const Layout& lo, int sliderCY, int n, int& round,
+bool drawRoundScrubber(const Layout& lo, int sliderCY, int n, int& round,
                        int& pressedArrow, bool& sliderDragging, bool inputEnabled, const RlPalette& P) {
     const int    sw  = GetScreenWidth();
     const double ppu = lo.pxPerUnit;
@@ -317,29 +317,17 @@ bool drawRoundScrubber(const Assets& assets, const Layout& lo, int sliderCY, int
     DrawCircle(handleX, sliderCY, (float)handleR, P.text);
     DrawCircle(handleX, sliderCY, (float)handleR * 0.55f, P.btn);
 
-    // Prev/next arrows: reverse.png (left) / forward.png (right), apex-left / apex-right triangles while
-    // the art is absent; dimmed at the ends.
+    // Prev/next arrows: apex-left / apex-right triangles, dimmed at the ends.
     Rectangle laRect{ (float)pad, (float)(sliderCY - arrowW / 2), (float)arrowW, (float)arrowW };
     Rectangle raRect{ (float)(sw - pad - arrowW), (float)(sliderCY - arrowW / 2), (float)arrowW, (float)arrowW };
     bool laOn = (cur > 0), raOn = (cur < n - 1);
-    Color laCol = laOn ? (pressedOver(mp, laRect) ? P.textActive : P.text) : P.track;            // triangle fallback
+    Color laCol = laOn ? (pressedOver(mp, laRect) ? P.textActive : P.text) : P.track;
     Color raCol = raOn ? (pressedOver(mp, raRect) ? P.textActive : P.text) : P.track;
-    Color laColIcon = laOn ? (pressedOver(mp, laRect) ? P.iconPressed : P.icon) : P.iconDisabled; // whitened PNG
-    Color raColIcon = raOn ? (pressedOver(mp, raRect) ? P.iconPressed : P.icon) : P.iconDisabled;
     {
         float acy = (float)sliderCY, as = arrowW * 0.28f;
-        if (assets.reverse.id != 0) {
-            drawIcon(assets.reverse, laRect, laColIcon);
-        } else {
-            float lx = laRect.x + arrowW * 0.5f;
-            DrawTriangle(Vector2{ lx - as, acy }, Vector2{ lx + as, acy + as }, Vector2{ lx + as, acy - as }, laCol);
-        }
-        if (assets.forward.id != 0) {
-            drawIcon(assets.forward, raRect, raColIcon);
-        } else {
-            float rx = raRect.x + arrowW * 0.5f;
-            DrawTriangle(Vector2{ rx + as, acy }, Vector2{ rx - as, acy - as }, Vector2{ rx - as, acy + as }, raCol);
-        }
+        float lx = laRect.x + arrowW * 0.5f, rx = raRect.x + arrowW * 0.5f;
+        DrawTriangle(Vector2{ lx - as, acy }, Vector2{ lx + as, acy + as }, Vector2{ lx + as, acy - as }, laCol);
+        DrawTriangle(Vector2{ rx + as, acy }, Vector2{ rx - as, acy - as }, Vector2{ rx - as, acy + as }, raCol);
     }
 
     if (!inputEnabled) return false;
@@ -422,7 +410,7 @@ void drawReplay(App& app, const Config& /*cfg*/, const Assets& assets, const Lay
 
     // Round scrubber: track + knob, prev/next arrows, Left/Right keys (input guarded while the exit
     // modal is up). A round change re-seeds the scene on the next render.
-    if (drawRoundScrubber(assets, lo, sliderCY, n, app.replay.round, app.replay.pressedArrow,
+    if (drawRoundScrubber(lo, sliderCY, n, app.replay.round, app.replay.pressedArrow,
                           app.replay.sliderDragging, !modalUp, P))
         app.replay.needsApply = true;
 

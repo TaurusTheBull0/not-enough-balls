@@ -1,6 +1,6 @@
 #pragma once
-// Round / simulation control for Not Enough Balls: the non-UI gameplay glue that used to live
-// inline in the game loop. raylib-free — input arrives via FrameInput sampled in main().
+// Round / simulation control for Not Enough Balls: the non-UI glue between the game loop and the
+// Game. raylib-free — input arrives via FrameInput sampled in main().
 #include "app.h"
 
 namespace gameplay {

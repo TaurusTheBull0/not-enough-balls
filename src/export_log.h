@@ -14,9 +14,7 @@
 //            actual write happens later in NativeLoader.onActivityResult (a normal file save, not
 //            the share sheet).
 //
-// raylib-free on desktop, so it can be syntax-checked standalone:
-//   g++ -std=c++17 -fsyntax-only -Isrc src/export_log.cpp
-// (the Android branch includes raymob.h for JNI, which itself pulls in raylib.h)
+// raylib-free on desktop (the Android branch includes raymob.h for JNI, which itself pulls in raylib.h).
 
 #include <string>
 

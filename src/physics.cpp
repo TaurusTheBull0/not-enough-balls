@@ -195,17 +195,15 @@ bool ballBlockCollision(
         //   t^2 + 2(D.U) t + (|D|^2 - r^2) = 0,   D = P - corner.
         // Only an ENTERING contact counts: from outside the circle that is the
         // smaller root, and it must lie ahead (t >= 0). The EXITING root is never
-        // a collision -- accepting it (the old "fall back to tFar" did) re-reflects
-        // a ball resting exactly ON the circle right after a corner bounce, kicking
-        // it back INTO the block. A ball already overlapping the circle (boundary
-        // states, adjacent-block corner overlap) bounces immediately at t=0 if
-        // approaching the corner, and is left alone if separating. This replaces
-        // the previous x-space closed form, which (a) selected the root by
-        // sign(U.x) -- ill-conditioned for near-vertical shots, so a corner graze
-        // could pick the FAR contact and reflect the ball back through the block --
-        // and (b) used an unguarded sqrt(r*r - a*a) that could go NaN on grazing
-        // hits. Working in distance space has no m = U.y/U.x blow-up and no
-        // corner-arc sqrt at all.
+        // a collision -- accepting it would re-reflect a ball resting exactly ON
+        // the circle right after a corner bounce, kicking it back INTO the block.
+        // A ball already overlapping the circle (boundary states, adjacent-block
+        // corner overlap) bounces immediately at t=0 if approaching the corner,
+        // and is left alone if separating. Working in distance space, rather than
+        // with a closed form in x and the slope m = U.y/U.x, has no blow-up on
+        // near-vertical shots (where a corner graze could pick the FAR contact and
+        // send the ball back through the block) and no corner-arc square root
+        // that can go NaN on a grazing hit.
         auto check_corner = [&](double bx, double by) -> bool {
             Vec2D<double> D(P.x - bx, P.y - by);
             double dDotU = D.x*U.x + D.y*U.y;

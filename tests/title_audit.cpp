@@ -1,21 +1,23 @@
 // Title-mark harness (raylib-free). Pins src/title_mark.* against the design it was drawn from:
 //   (a) the rasterizer measures areas exactly (a disc comes out as pi r^2),
-//   (b) both lines of the mark start and finish on the same ink edges, the cap lines and the lowest
-//       ink are where the design puts them, and the g never touches "Balls",
-//   (c) the counters of the letters are open and the stems are solid (contours cut holes),
+//   (b) both lines of the mark start and finish on the same ink edges, the highest and lowest ink
+//       are where the design puts them, and the g never touches "Balls",
+//   (c) the gaps and counters of the letters are open and their strokes are solid (contours cut holes),
 //   (d) the bouncing ball's raster sits on the frame's pixel grid at its rest position, and the
-//       lower line's raster keeps one rectangle while the word swells inside it,
+//       lower line's raster keeps one rectangle while the word rocks, breathes and swells inside it,
 //   (e) the bounce: at rest between bounces, a throw to the apex and back, a small thump on landing,
 //   (f) the trail: under the ball on the way up, over it on the way down, spread with its speed,
-//   (g) the lower line's answer: the swell and the ripple start at the landing and both die out.
+//   (g) the lower line: a rock and a breath on their own periods, and on top of them the landing's
+//       swell and ripple, which both die out.
 //
 //   build/title_audit                       run the checks (exit code 0 = clean)
-//   build/title_audit --dump DIR [HEIGHT [FPS]]
-//                                           also write DIR/title_rest.pgm and one title_NNN.pgm per
-//                                           frame from a launch until the lower line is back at rest
-//                                           (white ink on black, HEIGHT px tall, default 268; FPS
-//                                           frames a second, default 60), to look at the animation
-//                                           without a display
+//   build/title_audit --dump DIR [HEIGHT [FPS [START [SECONDS]]]]
+//                                           also write DIR/title_rest.pgm (the clock at 0) and one
+//                                           title_NNN.pgm per frame, to look at the animation without a
+//                                           display: white ink on black, HEIGHT px tall (default 268),
+//                                           FPS frames a second (default 60), from clock START (default:
+//                                           the first launch) for SECONDS (default: until the landing's
+//                                           swell and ripple are over)
 #include "title_mark.h"
 #include <algorithm>
 #include <cmath>
@@ -75,17 +77,21 @@ double area(const title::Raster& r) {
 
 // The frame as the menu draws it (ink = white, source-over): the upper line, the lower line at the
 // pose's scale with the ripple's ink, the trail from its oldest echo to its newest, then the ball.
-// The ball raster is sampled linearly in y, as the GPU does at a fractional height.
-std::vector<unsigned char> compose(int frameH, const title::Pose& pose, int& w) {
+// The ball raster is sampled linearly in y, as the GPU does at a fractional height. The picture is the
+// frame plus the rows above it that the ball reaches at its apex: `h` rows of `w` pixels.
+std::vector<unsigned char> compose(int frameH, const title::Pose& pose, int& w, int& h) {
     const title::Raster upper = title::rasterizeUpper(frameH);
-    const title::Raster lower = title::rasterizeLower(frameH, 1.0 + pose.swell);
+    const title::Raster lower = title::rasterizeLower(frameH, pose.lowerScale, pose.lowerTilt);
     const title::Raster ball = title::rasterizeBall(frameH);
     w = upper.w;
     const double unitsPerPx = title::FRAME_H / frameH;
-    std::vector<double> img(static_cast<size_t>(w) * static_cast<size_t>(frameH), 0.0);
+    const double over = std::max(0.0, title::HOP_LIFT - (title::BALL_REST_Y - title::BALL_RADIUS));
+    const int pad = static_cast<int>(std::ceil(over / unitsPerPx)) + 2;   // rows above the frame
+    h = frameH + pad;
+    std::vector<double> img(static_cast<size_t>(w) * static_cast<size_t>(h), 0.0);
     auto blend = [&](int fx, int fy, double cov) {
-        if (fx < 0 || fy < 0 || fx >= w || fy >= frameH || cov <= 0.0) return;
-        double& px = img[static_cast<size_t>(fy) * static_cast<size_t>(w) + static_cast<size_t>(fx)];
+        if (fx < 0 || fy < -pad || fx >= w || fy >= frameH || cov <= 0.0) return;
+        double& px = img[static_cast<size_t>(fy + pad) * static_cast<size_t>(w) + static_cast<size_t>(fx)];
         px = px + (1.0 - px) * cov;
     };
     for (int fy = 0; fy < frameH; ++fy)
@@ -128,7 +134,7 @@ int main(int argc, char** argv) {
     const double launch = HOP_FIRST_DELAY, apex = launch + HOP_AIR / 2.0, landing = launch + HOP_AIR;
 
     // (a) exact areas: the ball raster is one disc; (d) it sits on the frame's grid at rest
-    for (int frameH : { 150, 268, 892 }) {
+    for (int frameH : { 150, 268, static_cast<int>(FRAME_H) }) {
         const Raster ball = rasterizeBall(frameH);
         const double r = BALL_RADIUS * frameH / FRAME_H;
         checkNear(area(ball) / (3.14159265358979323846 * r * r), 1.0, 0.002, "disc area is pi r^2");
@@ -146,54 +152,117 @@ int main(int argc, char** argv) {
     // (b) the design's measurements, at 1:1 (one pixel per design unit)
     {
         const int H = static_cast<int>(FRAME_H);
-        const Raster up = rasterizeUpper(H), lo = rasterizeLower(H, 1.0);
+        const Raster up = rasterizeUpper(H), lo = rasterizeLower(H, 1.0, 0.0);
         check(up.x == 0 && up.y == 0 && up.w == static_cast<int>(FRAME_W), "1:1 upper raster spans the frame's width");
         const Extent u = inkExtent(up), l = inkExtent(lo);
         checkNear(u.left,  INK_LEFT,  0.15, "upper line: left ink edge");
         checkNear(u.right, INK_RIGHT, 0.15, "upper line: right ink edge");
         checkNear(l.left,  INK_LEFT,  0.15, "lower line: left ink edge");
         checkNear(l.right, INK_RIGHT, 0.15, "lower line: right ink edge");
-        checkNear(u.top,    35.510, 0.15, "upper cap line");
-        checkNear(u.bottom, 282.196, 0.15, "lowest point of the g");
-        checkNear(l.top,    LOWER_TOP, 0.15, "lower cap line");
+        checkNear(u.top,    UPPER_TOP, 0.15, "highest ink of the upper line");
+        checkNear(u.bottom, UPPER_BOTTOM, 0.15, "lowest point of the g");
+        checkNear(l.top,    LOWER_TOP, 0.15, "highest ink of the lower line");
         checkNear(l.bottom, LOWER_BOTTOM, 0.15, "lowest ink of the lower line");
         check(u.bottom < l.top - 20.0, "clear gap between the g and Balls");
-        checkNear(INK_LEFT, FRAME_W - INK_RIGHT, 1e-9, "the ink is centered in the frame");
+        checkNear(INK_LEFT, FRAME_W - INK_RIGHT, 1e-6, "the ink is centered in the frame");
         // the first ball: solid, round, sitting on the baseline like an o
-        check(at(up, 308, 160) == 255, "first ball is solid at its center");
-        check(at(up, 308, 81) != 0 && at(up, 308, 80) == 0, "first ball's top is at 81.14");
-        check(at(up, 992, 160) == 0, "the second o is not in the upper raster: it is the moving ball");
-        // (c) stems solid, counters open
-        check(at(up, 58, 140) == 255,   "N left stem is solid");
-        check(at(up, 610, 140) == 255,  "E stem is solid");
-        check(at(up, 700, 97) == 0 && at(up, 700, 178) == 0, "E arms stay apart");
-        check(at(up, 826, 200) == 0,    "n arch is open");
-        check(at(up, 1160, 120) == 0,   "u is open at the top");
-        check(at(up, 1448, 60) == 255,  "h ascender is solid");
-        check(at(up, 1497, 200) == 0,   "h arch is open");
-        check(at(lo, 58, 541) == 255,   "B stem is solid");
-        check(at(lo, 198, 451) == 0,    "B upper counter is open");
-        check(at(lo, 218, 701) == 0,    "B lower counter is open");
-        check(at(lo, 640, 731) == 0,    "a bowl is open");
-        check(at(lo, 933, 641) == 255 && at(lo, 1108, 641) == 255, "both l stems are solid");
-        check(at(lo, 1021, 641) == 0,   "the two l's stay apart");
+        const int bx = static_cast<int>(BALL1_X), by = static_cast<int>(BALL_REST_Y);
+        const int top = static_cast<int>(std::floor(BALL_REST_Y - BALL_RADIUS));
+        check(at(up, bx, by) == 255, "first ball is solid at its center");
+        check(at(up, bx, top) != 0 && at(up, bx, top - 1) == 0, "first ball's top is where its radius puts it");
+        check(at(up, static_cast<int>(BALL2_X), by) == 0, "the second o is not in the upper raster: it is the moving ball");
+        // (c) on three cuts through every letter: the first stroke is solid, the first gap is open
+        struct Sample { int x, y; bool solid; char letter; };
+        static const Sample SAMPLES[] = {
+        // @points
+        { 83, 107, true, 'N' },
+        { 138, 107, false, 'N' },
+        { 67, 158, true, 'N' },
+        { 67, 209, true, 'N' },
+        { 110, 209, false, 'N' },
+        { 456, 113, true, 't' },
+        { 453, 162, true, 't' },
+        { 453, 211, true, 't' },
+        { 626, 107, true, 'E' },
+        { 660, 158, true, 'E' },
+        { 626, 209, true, 'E' },
+        { 829, 145, true, 'n' },
+        { 787, 183, true, 'n' },
+        { 830, 183, false, 'n' },
+        { 787, 221, true, 'n' },
+        { 830, 221, false, 'n' },
+        { 1123, 147, true, 'u' },
+        { 1166, 147, false, 'u' },
+        { 1123, 185, true, 'u' },
+        { 1166, 185, false, 'u' },
+        { 1166, 224, true, 'u' },
+        { 1283, 160, true, 'g' },
+        { 1326, 160, false, 'g' },
+        { 1286, 214, true, 'g' },
+        { 1326, 214, false, 'g' },
+        { 1369, 267, true, 'g' },
+        { 1449, 94, true, 'h' },
+        { 1455, 150, true, 'h' },
+        { 1492, 150, false, 'h' },
+        { 1449, 205, true, 'h' },
+        { 1491, 205, false, 'h' },
+        { 68, 531, true, 'B' },
+        { 225, 531, false, 'B' },
+        { 190, 665, true, 'B' },
+        { 68, 800, true, 'B' },
+        { 228, 800, false, 'B' },
+        { 798, 632, true, 'a' },
+        { 680, 735, true, 'a' },
+        { 536, 838, true, 'a' },
+        { 664, 838, false, 'a' },
+        { 970, 499, true, 'l' },
+        { 970, 644, true, 'l' },
+        { 970, 789, true, 'l' },
+        { 1140, 499, true, 'l' },
+        { 1140, 644, true, 'l' },
+        { 1140, 789, true, 'l' },
+        { 1298, 632, true, 's' },
+        { 1421, 735, true, 's' },
+        { 1534, 838, true, 's' },        // @end points
+        };
+        int wrong = 0;
+        for (const Sample& p : SAMPLES) {
+            const unsigned char v = std::max(at(up, p.x, p.y), at(lo, p.x, p.y));
+            if (v != (p.solid ? 255 : 0)) {
+                ++wrong;
+                std::printf("  %c at (%d, %d): coverage %d, expected %s\n", p.letter, p.x, p.y, v, p.solid ? "solid" : "open");
+            }
+        }
+        check(wrong == 0 && sizeof(SAMPLES) / sizeof(SAMPLES[0]) >= 30, "strokes are solid and gaps are open in every letter");
     }
 
-    // (d) the lower line swells inside one rectangle; at a menu size the ink is as wide as designed
+    // (d) the lower line moves inside one rectangle; at a menu size the ink is as wide as designed
     {
-        const Raster rest = rasterizeLower(268, 1.0), grown = rasterizeLower(268, 1.0 + SWELL_AMOUNT);
-        check(rest.x == grown.x && rest.y == grown.y && rest.w == grown.w && rest.h == grown.h, "lower raster keeps its rectangle");
+        const double maxScale = (1.0 + BREATH_AMOUNT) * (1.0 + SWELL_AMOUNT), maxTilt = SWAY_DEGREES * 3.14159265358979323846 / 180.0;
+        const Raster rest = rasterizeLower(268, 1.0, 0.0), grown = rasterizeLower(268, maxScale, 0.0);
         const Extent a = inkExtent(rest), b = inkExtent(grown);
         const double inkW = (INK_RIGHT - INK_LEFT) * 268.0 / FRAME_H;
         checkNear(a.right - a.left, inkW, 0.1, "lower ink width at rest");
-        checkNear(b.right - b.left, inkW * (1.0 + SWELL_AMOUNT), 0.1, "lower ink width at full swell");
-        checkNear((a.left + a.right) / 2.0, (b.left + b.right) / 2.0, 0.05, "the swell is centered");
-        bool clear = true;
-        for (int x = 0; x < grown.w; ++x)
-            clear = clear && at(grown, grown.x + x, grown.y) == 0 && at(grown, grown.x + x, grown.y + grown.h - 1) == 0;
-        for (int y = 0; y < grown.h; ++y)
-            clear = clear && at(grown, grown.x, grown.y + y) == 0 && at(grown, grown.x + grown.w - 1, grown.y + y) == 0;
-        check(clear, "full swell stays inside the lower raster");
+        checkNear(b.right - b.left, inkW * maxScale, 0.1, "lower ink width at its largest");
+        checkNear((a.left + a.right) / 2.0, (b.left + b.right) / 2.0, 0.05, "the scale is centered");
+        bool sameRect = true, clear = true;
+        for (double tilt : { -maxTilt, 0.0, maxTilt }) {
+            const Raster r = rasterizeLower(268, maxScale, tilt);
+            sameRect = sameRect && r.x == rest.x && r.y == rest.y && r.w == rest.w && r.h == rest.h;
+            for (int x = 0; x < r.w; ++x) clear = clear && at(r, r.x + x, r.y) == 0 && at(r, r.x + x, r.y + r.h - 1) == 0;
+            for (int y = 0; y < r.h; ++y) clear = clear && at(r, r.x, r.y + y) == 0 && at(r, r.x + r.w - 1, r.y + y) == 0;
+        }
+        check(sameRect, "lower raster keeps its rectangle in every pose");
+        check(clear, "the largest, most tilted pose stays inside the lower raster");
+        // a positive tilt lowers the right end and raises the left one, by the same amount
+        const Raster tipped = rasterizeLower(268, 1.0, maxTilt);
+        const int midX = tipped.x + tipped.w / 2;
+        auto lowestInk = [&](const Raster& r, int fx0, int fx1) {
+            for (int fy = r.y + r.h - 1; fy >= r.y; --fy)
+                for (int fx = fx0; fx < fx1; ++fx) if (at(r, fx, fy) != 0) return fy;
+            return r.y;
+        };
+        check(lowestInk(tipped, midX, tipped.x + tipped.w) > lowestInk(rest, midX, rest.x + rest.w), "a positive tilt lowers the right end");
         const Extent u = inkExtent(rasterizeUpper(268));
         checkNear(u.right - u.left, inkW, 0.1, "upper ink width at a menu size");
     }
@@ -202,6 +271,7 @@ int main(int argc, char** argv) {
     {
         const Pose rest = poseAt(0.0);
         check(rest.lift == 0.0 && rest.swell == 0.0 && rest.sinceLanding < 0.0, "at rest when the menu appears");
+        check(rest.lowerScale == 1.0 && rest.lowerTilt == 0.0, "the lower line starts in its designed place");
         check(poseAt(launch - 1e-6).lift == 0.0, "still at rest just before the first launch");
         checkNear(poseAt(apex).lift, 1.0, 1e-9, "apex lift");
         checkNear(poseAt(apex + HOP_INTERVAL).lift, 1.0, 1e-9, "the bounce repeats every HOP_INTERVAL");
@@ -210,7 +280,7 @@ int main(int argc, char** argv) {
         checkNear(THUMP_AIR, HOP_AIR * std::sqrt(THUMP_LIFT), 0.002, "the thump falls under the same gravity");
         check(poseAt(landing + THUMP_AIR + 1e-6).lift == 0.0, "at rest after the thump");
         check(HOP_LIFT > CAP_LINE_LIFT, "the apex clears the cap line");
-        check(BALL_REST_Y - BALL_RADIUS - HOP_LIFT > 0.0, "the apex stays inside the frame");
+        check(HOP_LIFT - (BALL_REST_Y - BALL_RADIUS) < BALL_RADIUS, "at the apex the ball is at most half out of the frame's top");
         bool inRange = true;
         double prev = 0.0, maxStep = 0.0;
         for (double t = 0.0; t < launch + 2.0 * HOP_INTERVAL; t += 1.0 / 960.0) {
@@ -229,15 +299,17 @@ int main(int argc, char** argv) {
         bool hidden = true;
         for (int i = 0; i < TRAIL_COUNT; ++i) hidden = hidden && rest.trail[i] == rest.lift;
         check(hidden, "no trail at rest");
-        const Pose up = poseAt(launch + 0.12), near = poseAt(apex - 0.03);
+        // a moment on the way up when even the oldest echo has left the ground, and one just under the apex
+        const double rising = launch + TRAIL[TRAIL_COUNT - 1].lag + 0.02;
+        check(rising < apex, "the oldest echo is airborne before the apex");
+        const Pose up = poseAt(rising), near = poseAt(apex - 0.01);
         bool below = true, ordered = true;
         for (int i = 0; i < TRAIL_COUNT; ++i) {
             below = below && up.trail[i] < up.lift;
             if (i > 0) ordered = ordered && up.trail[i] < up.trail[i - 1];
         }
         check(below && ordered, "rising: every echo is under the ball, older ones lower");
-        check(up.lift - up.trail[TRAIL_COUNT - 1] > 2.0 * (near.lift - near.trail[TRAIL_COUNT - 1]),
-              "the trail shortens as the ball slows toward the apex");
+        check(up.lift - up.trail[0] > 2.0 * (near.lift - near.trail[0]), "the trail shortens as the ball slows toward the apex");
         const Pose down = poseAt(landing - 0.10);
         bool above = true;
         for (int i = 0; i < TRAIL_COUNT; ++i) {
@@ -245,9 +317,10 @@ int main(int argc, char** argv) {
             if (i > 0) above = above && down.trail[i] > down.trail[i - 1];
         }
         check(above, "falling: every echo is over the ball, older ones higher");
-        // near-steady speed => spread roughly proportional to the lag
+        // spread roughly proportional to the lag (the ball is slowing, so older echoes are a little farther still)
         const double d0 = up.lift - up.trail[0], d1 = up.lift - up.trail[1];
-        checkNear(d1 / d0, TRAIL[1].lag / TRAIL[0].lag, 0.35, "echo spacing follows the lag");
+        const double lagRatio = TRAIL[1].lag / TRAIL[0].lag;
+        checkNear(d1 / d0, lagRatio, 0.3 * lagRatio, "echo spacing follows the lag");
         const Pose settled = poseAt(landing + THUMP_AIR + TRAIL[TRAIL_COUNT - 1].lag + 1e-6);
         hidden = true;
         for (int i = 0; i < TRAIL_COUNT; ++i) hidden = hidden && settled.trail[i] == 0.0;
@@ -259,8 +332,23 @@ int main(int argc, char** argv) {
         check(faint, "echoes are ordered nearest first and fade with age");
     }
 
-    // (g) the lower line's answer
+    // (g) the lower line: the rock and the breath, then the landing's answer on top of them
     {
+        const double degrees = 180.0 / 3.14159265358979323846;
+        checkNear(poseAt(SWAY_PERIOD / 4.0).lowerTilt * degrees, SWAY_DEGREES, 1e-9, "the rock reaches its full tilt");
+        checkNear(poseAt(3.0 * SWAY_PERIOD / 4.0).lowerTilt * degrees, -SWAY_DEGREES, 1e-9, "and the same the other way");
+        check(SWAY_PERIOD != HOP_INTERVAL && BREATH_PERIOD != HOP_INTERVAL && SWAY_PERIOD != BREATH_PERIOD,
+              "the rock, the breath and the bounce keep different periods");
+        bool composed = true, bounded = true;
+        for (double t = 0.0; t < 4.0 * HOP_INTERVAL; t += 1.0 / 120.0) {
+            const Pose p = poseAt(t);
+            const double breath = 1.0 + BREATH_AMOUNT * std::sin(2.0 * 3.14159265358979323846 * t / BREATH_PERIOD);
+            if (std::fabs(p.lowerScale - breath * (1.0 + p.swell)) > 1e-12) composed = false;
+            if (std::fabs(p.lowerTilt) * degrees > SWAY_DEGREES + 1e-9) bounded = false;
+            if (p.lowerScale > (1.0 + BREATH_AMOUNT) * (1.0 + SWELL_AMOUNT) + 1e-12 || p.lowerScale < 1.0 - BREATH_AMOUNT - 1e-12) bounded = false;
+        }
+        check(composed, "the swell multiplies the breath");
+        check(bounded, "tilt and scale stay within their amplitudes");
         check(poseAt(landing - 1e-6).swell == 0.0, "no swell before the landing");
         checkNear(poseAt(landing + SWELL_ATTACK).swell, SWELL_AMOUNT, 1e-9, "full swell after the attack");
         check(poseAt(landing + SWELL_ATTACK + SWELL_DECAY + 1e-6).swell == 0.0, "the swell is over after its decay");
@@ -288,21 +376,22 @@ int main(int argc, char** argv) {
         const std::string dir = argv[2];
         const int frameH = argc >= 4 ? std::max(24, std::atoi(argv[3])) : 268;
         const double fps = argc >= 5 ? std::max(1.0, std::atof(argv[4])) : 60.0;
-        int w = 0;
+        int w = 0, h = 0;
         bool ok = true;
         auto frame = [&](const std::string& name, double clock) {
-            const std::vector<unsigned char> px = compose(frameH, poseAt(clock), w);   // sets w
-            ok = writePgm(dir + name, px, w, frameH) && ok;
+            const std::vector<unsigned char> px = compose(frameH, poseAt(clock), w, h);   // sets w and h
+            ok = writePgm(dir + name, px, w, h) && ok;
         };
         frame("/title_rest.pgm", 0.0);
-        const double end = HOP_AIR + std::max(SWELL_ATTACK + SWELL_DECAY, RIPPLE_LIFE);
+        const double start = argc >= 6 ? std::atof(argv[5]) : launch;
+        const double seconds = argc >= 7 ? std::max(0.0, std::atof(argv[6])) : HOP_AIR + std::max(SWELL_ATTACK + SWELL_DECAY, RIPPLE_LIFE);
         int n = 0;
-        for (double t = 0.0; t <= end + 1.0 / fps; t += 1.0 / fps, ++n) {
+        for (double t = 0.0; t <= seconds + 0.5 / fps; t += 1.0 / fps, ++n) {
             char name[64];
             std::snprintf(name, sizeof name, "/title_%03d.pgm", n);
-            frame(name, launch + t);
+            frame(name, start + t);
         }
-        std::printf("%s %d frames + rest in %s (%dx%d, %.0f fps)\n", ok ? "wrote" : "FAILED to write", n, dir.c_str(), w, frameH, fps);
+        std::printf("%s %d frames + rest in %s (%dx%d, %.0f fps)\n", ok ? "wrote" : "FAILED to write", n, dir.c_str(), w, h, fps);
         if (!ok) ++failures;
     }
 

@@ -1,15 +1,12 @@
 // physics_audit -- standalone, raylib-free audit/regression harness for the
 // path-based collision simulation (physics.cpp).
 //
-// Build (from the repo root):
-//   g++ -std=c++17 -O2 -Isrc src/physics.cpp src/game_log.cpp tests/physics_audit.cpp -o tests/physics_audit
-//
-// Modes:
-//   tests/physics_audit --unit
+// Built by CMake (cmake --build build). Modes, run from the repo root:
+//   build/physics_audit --unit
 //       Edge-case unit checks of ballBlockCollision (grazing corner approaches,
 //       post-bounce boundary states, exact-axis regimes, face hits).
 //
-//   tests/physics_audit --audit exports/not_enough_balls_game_3.json [more.json ...]
+//   build/physics_audit --audit tests/fixtures/not_enough_balls_game_3.json [more.json ...]
 //       Replays every fired round of each exported game record through
 //       computeBallPath and flags any path segment whose swept ball
 //       penetrates a live block (distance from segment to the block square

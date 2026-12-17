@@ -1,9 +1,10 @@
 #pragma once
 // The main-menu title mark (raylib-free): "Not Enough" over a larger, lighter "Balls", both lines
 // starting and ending on the same ink edges. The o of "Not" and the o of "Enough" are balls. Every
-// few seconds the second one bounces: it leaves a trail of where it just was, lands with a small
-// thump, and the word "Balls" answers the landing by swelling slightly while a dimmer band ripples
-// outward through it from under the ball.
+// few seconds the second one bounces: it leaves a trail of where it just was and lands with a small
+// thump. The word "Balls" is never quite still: it rocks and breathes on two slow sines, and it
+// answers each landing by swelling a little more while a dimmer band ripples outward through it from
+// under the ball.
 //
 // All geometry is in the mark's reference frame: FRAME_W x FRAME_H design units, origin top-left,
 // y down, clear space included. A frame drawn `frameH` pixels tall scales every length by
@@ -17,36 +18,44 @@
 
 namespace title {
 
-// ── geometry ────────────────────────────────────────────────────────────────────────────────────
+// ── geometry: one typesetting of the mark; these numbers and the outlines in title_mark.cpp go together ──
 inline constexpr double FRAME_W = 1600.0;
-inline constexpr double FRAME_H = 892.0;
-inline constexpr double INK_LEFT  = 35.695;     // both lines start on this edge ...
-inline constexpr double INK_RIGHT = 1564.305;   // ... and finish on this one
-inline constexpr double BALL_RADIUS = 79.310;
-inline constexpr double BALL1_X = 308.240;      // the o of "Not": fixed
-inline constexpr double BALL2_X = 992.390;      // the o of "Enough": the one that bounces
-inline constexpr double BALL_REST_Y = 160.451;  // both centers at rest
-inline constexpr double CAP_LINE_LIFT = 45.631; // the lift that puts the ball's top on the cap line
-inline constexpr double LOWER_TOP    = 308.951; // "Balls": its highest ink (the cap line) ...
-inline constexpr double LOWER_BOTTOM = 856.490; // ... and its lowest
+inline constexpr double FRAME_H = 980.0;        // @geometry
+inline constexpr double INK_LEFT  = 39.192;     // @geometry  both lines start on this edge ...
+inline constexpr double INK_RIGHT = 1560.808;   // @geometry  ... and finish on this one
+inline constexpr double UPPER_TOP    = 39.297;  // @geometry  the upper line: its highest ink ...
+inline constexpr double UPPER_BOTTOM = 320.916; // @geometry  ... and its lowest (the g)
+inline constexpr double LOWER_TOP    = 353.265; // @geometry  "Balls": its highest ink ...
+inline constexpr double LOWER_BOTTOM = 940.703; // @geometry  ... and its lowest
+inline constexpr double BALL_RADIUS = 78.071;   // @geometry
+inline constexpr double BALL1_X = 307.663;      // @geometry  the o of "Not": fixed
+inline constexpr double BALL2_X = 997.779;      // @geometry  the o of "Enough": the one that bounces
+inline constexpr double BALL_REST_Y = 184.159;  // @geometry  both centers at rest
+inline constexpr double CAP_LINE_LIFT = 50.464; // @geometry  the lift that puts the ball's top on the cap line
 
 // ── the bounce (seconds; heights as fractions of HOP_LIFT) ──────────────────────────────────────
-inline constexpr double HOP_LIFT        = 68.0;   // rest to apex, in design units: half again past the cap line
+inline constexpr double HOP_LIFT        = 136.0;  // rest to apex, in design units: well past the cap line
 inline constexpr double HOP_FIRST_DELAY = 1.5;    // the menu appears -> the first launch
 inline constexpr double HOP_INTERVAL    = 4.5;    // one launch -> the next
-inline constexpr double HOP_AIR         = 0.52;   // launch -> landing: a throw under constant gravity
-inline constexpr double THUMP_LIFT      = 0.08;   // the rebound off the landing (0 = no thump)
-inline constexpr double THUMP_AIR       = 0.147;  // its air time: HOP_AIR * sqrt(THUMP_LIFT), the same gravity
+inline constexpr double HOP_AIR         = 0.735;  // launch -> landing: a throw under constant gravity
+inline constexpr double THUMP_LIFT      = 0.12;   // the rebound off the landing (0 = no thump)
+inline constexpr double THUMP_AIR       = 0.255;  // its air time: HOP_AIR * sqrt(THUMP_LIFT), the same gravity
 
 // The trail: copies of the ball where it was `lag` seconds ago, nearest first. They sit under the
-// ball on the way up and over it on the way down, spread in proportion to its speed, and fall back
-// into it at the apex and after the landing.
+// ball on the way up and over it on the way down, spread in proportion to its speed (a longer lag is
+// a longer trail), and fall back into it at the apex and after the landing.
 struct TrailEcho { double lag; double opacity; };
 inline constexpr int TRAIL_COUNT = 3;
-inline constexpr TrailEcho TRAIL[TRAIL_COUNT] = { { 0.036, 0.42 }, { 0.072, 0.26 }, { 0.108, 0.14 } };
+inline constexpr TrailEcho TRAIL[TRAIL_COUNT] = { { 0.072, 0.42 }, { 0.144, 0.26 }, { 0.216, 0.14 } };
 
-// ── "Balls" answers the landing ─────────────────────────────────────────────────────────────────
-inline constexpr double SWELL_AMOUNT = 0.012;   // the lower line grows by this much about its center ...
+// ── "Balls" at rest: a slow rock and a slow breath, each on its own period ───────────────────────
+inline constexpr double SWAY_DEGREES  = 1.0;    // it tilts this far each way about its center ...
+inline constexpr double SWAY_PERIOD   = 6.1;    // ... once per this many seconds (0 degrees = off)
+inline constexpr double BREATH_AMOUNT = 0.010;  // it grows and shrinks by this fraction ...
+inline constexpr double BREATH_PERIOD = 3.7;    // ... once per this many seconds (0 amount = off)
+
+// ── "Balls" answers the landing, on top of the rock and the breath ──────────────────────────────
+inline constexpr double SWELL_AMOUNT = 0.012;   // it grows by this much more ...
 inline constexpr double SWELL_ATTACK = 0.09;    // ... this fast ...
 inline constexpr double SWELL_DECAY  = 1.30;    // ... and eases back over this long (0 amount = off)
 inline constexpr double RIPPLE_DIM   = 0.22;    // how far the ripple's band dims the ink (0 = off)
@@ -64,9 +73,10 @@ struct Raster {
 
 // The upper line (N t E n u g h) and the fixed first ball, for a frame `frameH` pixels tall.
 Raster rasterizeUpper(int frameH);
-// "Balls", scaled by `scale` about the lower line's center. For a given frameH the raster's rectangle
-// is the same at every scale up to 1 + SWELL_AMOUNT, so one texture can be updated in place.
-Raster rasterizeLower(int frameH, double scale);
+// "Balls", scaled by `scale` and turned by `tilt` radians (positive lowers its right end) about the
+// lower line's center. For a given frameH the raster's rectangle is the same for every pose the
+// animation can reach, so one texture can be updated in place.
+Raster rasterizeLower(int frameH, double scale, double tilt);
 // The bouncing ball alone, at rest, on the frame's pixel grid, with a one-pixel clear border so it
 // can be drawn at a fractional height.
 Raster rasterizeBall(int frameH);
@@ -75,10 +85,12 @@ Raster rasterizeBall(int frameH);
 struct Pose {
     double lift = 0.0;                // the bouncing ball's height above rest: 0 at rest, 1 at the apex
     double trail[TRAIL_COUNT] = {};   // its height TRAIL[i].lag seconds ago (equal to lift = hidden)
-    double swell = 0.0;               // the lower line is drawn at scale 1 + swell
+    double lowerScale = 1.0;          // "Balls" is drawn at this scale: the breath times the swell ...
+    double lowerTilt = 0.0;           // ... and turned by this many radians: the rock
+    double swell = 0.0;               // the landing's share of the scale (lowerScale = breath * (1 + swell))
     double sinceLanding = -1.0;       // seconds since the ball last landed; negative before the first landing
 };
-// `clock` is seconds since the menu appeared. Between bounces everything is at rest: two solid balls.
+// `clock` is seconds since the menu appeared. At 0 everything is in its designed place.
 Pose poseAt(double clock);
 // The ink multiplier of the lower line at frame x (design units): 1 everywhere except inside the
 // ripple's band, where it dips by up to RIPPLE_DIM.

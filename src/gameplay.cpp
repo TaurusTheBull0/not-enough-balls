@@ -6,7 +6,6 @@
 
 namespace gameplay {
 
-// (was main.cpp aiming block, inside `if (screen==InGame && game)`)
 void handleAiming(App& app, const Config& cfg, const FrameInput& in) {
     Game* game = app.scene.game.get();
     if (!game) return;
@@ -49,7 +48,6 @@ void handleAiming(App& app, const Config& cfg, const FrameInput& in) {
     }
 }
 
-// (was main.cpp sprint/fast-forward block)
 void stepSimulation(App& app, const Config& cfg, const FrameInput& in) {
     Game* game = app.scene.game.get();
     if (!game) return;
@@ -84,7 +82,6 @@ void stepSimulation(App& app, const Config& cfg, const FrameInput& in) {
     }
 }
 
-// (was main.cpp game-over detection block)
 void checkGameOver(App& app, const Config& cfg) {
     Game* game = app.scene.game.get();
     if (!game) return;
@@ -116,7 +113,6 @@ void maybeLogResolvedRound(App& app, const Config& cfg) {
     app.wasRowShiftAnimating = nowAnimating;
 }
 
-// (was main.cpp "Reset flags at volley end" block)
 void resetSpeedFlagsAtVolleyEnd(App& app) {
     Game* game = app.scene.game.get();
     if (app.screen == Screen::InGame && game && !game->isVolleyInProgress()) resetSpeedState(app);

@@ -7,8 +7,7 @@
 #include <cmath>
 
 namespace {
-    // (Block colors live in theme.cpp now: blockColor() = rampColorAt(theme.blocks, rampT(...)),
-    //  byte-identical to the GRADIENT/colorForBlock code that used to sit here — see tests/theme_audit.)
+    // (Block colors come from theme.cpp: blockColor() = rampColorAt(theme.blocks, rampT(...)).)
     // Aim-indicator dot radius in view units (see docs/reference/parameters.txt).
     constexpr double INDICATOR_DOT_RADIUS_UNITS = 0.11;
     // The Debug page's trajectory overlay is translucent so the live balls stay visible under it.
@@ -254,7 +253,7 @@ void Renderer::drawAimIndicator() {
             }
             double spacing = (aimDotsCount > 0) ? (visualLen / static_cast<double>(aimDotsCount)) : 0.0;
             double minSpacing = 0.05;
-            float indicatorScale = pullLen/std::max(aimMaxPull, pullLen);
+            float indicatorScale = static_cast<float>(pullLen / std::max(aimMaxPull, pullLen));
             if (spacing < minSpacing) spacing = minSpacing;
             float dotPx = static_cast<float>(std::max(1.0, indicatorScale * pxPerUnit * INDICATOR_DOT_RADIUS_UNITS));
             for (int i = 1; i <= aimDotsCount; ++i) {

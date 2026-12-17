@@ -35,8 +35,8 @@ CardGeom cardGeom(int listW, double ppu, int rowFS, const Config& cfg) {
     g.cardW = (listW - (g.cols - 1) * g.gap) / g.cols;
     // Card inner padding. Every pixel size here is a fraction of ppu, i.e. a fixed fraction of SCREEN
     // WIDTH -- so it is ~3x smaller PHYSICALLY on a phone than in a desktop window of the same layout.
-    // At the old 0.10 (1.4% of width) this was 2.6 mm on desktop but 0.95 mm on a 6" phone, and since it
-    // separates two near-identical grays (panel vs the scene's bgMargin) it read as no padding at all.
+    // At 0.10 (1.4% of width) it is 2.6 mm on desktop but 0.95 mm on a 6" phone, and since it separates
+    // two near-identical grays (panel vs the scene's bgMargin) that reads as no padding at all.
     // 0.18 matches the page's `innerPad` and survives the trip to a handset.
     g.p = std::max(10, (int)std::lround(ppu * 0.18));
     g.actBtn = std::max(30, (int)std::lround(ppu * 0.46)); // touch targets win over the swatch strip
@@ -203,8 +203,8 @@ void drawCustomization(App& app, Config& cfg, const Assets& assets, const Layout
         Ctls k{};
         k.hasEdit = k.hasDel = !builtin;
         if (gridView) {
-            // ONLY the grip icon drags the card. (It used to be the whole top strip, which stole
-            // every scroll that happened to start there.)
+            // ONLY the grip icon drags the card: a handle as wide as the top strip would steal
+            // every scroll that happened to start there.
             k.handle = Rectangle{ r.x + r.width - (float)cg.p - (float)cg.handle,
                                   r.y + (float)cg.pv + (float)(cg.nameH - cg.handle) * 0.5f,
                                   (float)cg.handle, (float)cg.handle };
