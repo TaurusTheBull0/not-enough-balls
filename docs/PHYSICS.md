@@ -122,7 +122,7 @@ Paths are owned by `Game::paths` (unique pointers, stable addresses) and freed a
 | one window | `O(A)` to find the earliest event; the heap is built only when something is due |
 | a sprinted volley | proportional to its events: spawns plus collisions |
 
-The spawn clock is `O(1)` per update (the previous per-ball countdown timers made a sprinted volley
+The spawn clock is `O(1)` per update (a countdown timer per ball would make a sprinted volley
 quadratic in the score). The number of traces per volley is bounded by live paths times breaks,
 independent of the score.
 
@@ -132,12 +132,12 @@ independent of the score.
   recorded round and checks that no segment penetrates a live block and every path lands.
 - `tests/sim_oracle.cpp`: an independent per-ball simulation (each ball on its own, re-queried after
   every break, global time order) compared event by event with the engine. The default mode demands
-  bit-exact agreement; `tests/run_all.sh` runs it frame-stepped at two step sizes, sprinted, and
-  sprinted with a 97-event budget over every recorded round in `tests/fixtures/`.
+  bit-exact agreement; CTest runs it frame-stepped at two step sizes, sprinted, and sprinted with a
+  97-event budget over every recorded round in `tests/fixtures/`.
 - `tests/volley_stats.cpp`: the per-volley work counters (`VolleyStats`) and synthetic high-score
   timings.
 - `docs/paper/figdata.cpp`: drives the engine the same way to produce every coordinate and number
-  in the paper's figures; `tests/run_all.sh` checks that it still compiles.
+  in the paper's figures; it is built with the harnesses, so it cannot fall behind the engine.
 - The desktop Debug page plays any recorded round through the real engine with the full trajectory
   overlaid, for looking at a specific shot.
 
@@ -155,3 +155,6 @@ independent of the score.
 - The row-shift animation keeps an observable one-frame "animating" state even when disabled; round
   logging hangs off its falling edge.
 - Wall bounces are the collisions with `block.x == -1` and `block.y` in 0..2; the floor is 3.
+- The build keeps floating-point contraction off (`-ffp-contract=off` in `CMakeLists.txt`; MSVC's
+  default model does not contract). Bit-exactness needs an expression to round the same way wherever
+  the compiler inlines it, and a fused multiply-add at one call site breaks that.

@@ -1,8 +1,8 @@
 # Architecture
 
 How the program is put together: modules, the raylib boundary, screens, persistence, themes, input,
-sound, and the platform branches. The simulation itself is described in `PHYSICS.md`; the day-to-day
-rules for editing are in `AGENTS.md`.
+sound, and the platforms. The simulation itself is described in `PHYSICS.md`; the day-to-day rules
+for editing are in `AGENTS.md`.
 
 ## Modules
 
@@ -17,18 +17,22 @@ Everything lives flat in `src/`. Four layers:
 
 **The raylib boundary.** Only `main.cpp`, `renderer.cpp`, `sound.cpp` and the `ui_*.cpp` files
 include raylib (`ui.h` and `theme_rl.h` do so for `Texture2D` and `Color`). Everything in the first
-three layers, `app.cpp` included, compiles without it, as does `title_mark.cpp`, and
-`tests/run_all.sh` enforces that with a syntax check. Input reaches the raylib-free modules through `FrameInput`, sampled once per frame in
+three layers, `app.cpp` included, compiles without it, as does `title_mark.cpp`. The build enforces
+that: those modules are one library (`neb_core` in `CMakeLists.txt`) compiled with
+`tests/no_raylib/raylib.h`, an `#error`, first on its include path, and the test harnesses link that
+library alone. Input reaches the raylib-free modules through `FrameInput`, sampled once per frame in
 `main.cpp`. The `Renderer` holds pointers to the active `Theme` and `Palette`, which are the first
 members of `App` so they outlive every renderer; a theme switch assigns them in place and every live
 renderer follows without a rebuild.
 
-**The entry point.** `main.cpp` opens the window and audio, loads the textures (every icon is pure
-white on alpha so a palette tint is the displayed color), resolves the writable data directory,
-loads settings, installs any missing starter themes, resolves the active theme, restores a saved run,
-then runs the loop: compute the layout, sample input, run the in-game control functions, drain the
-sound ledger, clear with the palette's background, draw the board (or the replay or debug scene),
-then every screen's chrome in a fixed order (each self-guards on `app.screen`), then the overlays.
+**The entry point.** `main.cpp` moves to the executable's folder if it was started somewhere without
+`assets/`, opens the window (hidden until it has been shrunk to fit a monitor smaller than the
+800x1650 design size) and audio, loads the textures (every icon is pure white on alpha so a palette
+tint is the displayed color), resolves the writable data directory, loads settings, installs any
+missing starter themes, resolves the active theme, restores a saved run, then runs the loop: compute
+the layout, sample input, run the in-game control functions, drain the sound ledger, clear with the
+palette's background, draw the board (or the replay or debug scene), then every screen's chrome in a
+fixed order (each self-guards on `app.screen`), then the overlays.
 
 ## Screens
 
@@ -125,27 +129,39 @@ a desktop window can be sub-millimeter on a phone, and only a device catches tha
 
 The menu title is two lines of lettering, "Not Enough" over a larger, lighter "Balls", whose ink
 starts and ends on the same edges. The o of "Not" and the o of "Enough" are balls. Every few seconds
-the second one bounces: it is thrown up past the cap line and falls back under constant gravity,
-trailed by copies of itself where it was a few hundredths of a second earlier (under it on the way
-up, over it on the way down, spread in proportion to its speed), and lands with a small rebound. The
-word "Balls" answers the landing: it swells by about a percent and eases back, while a dimmer band
-ripples outward through it from the point under the ball.
+the second one bounces: it is thrown up well past the cap line and falls back under constant
+gravity, trailed by copies of itself where it was a moment earlier (under it on the way up, over it
+on the way down, spread in proportion to its speed), and lands with a small rebound. The word "Balls"
+is never quite still: it rocks about a degree each way and breathes about a percent in size, on two
+slow sines with periods of their own. On top of that it answers each landing: it swells about a
+percent more and eases back, while a dimmer band ripples outward through it from the point under the
+ball.
 
-There is no image file. `title_mark.cpp` holds the letter outlines as path data in a 1600 x 892
+There is no image file. `title_mark.cpp` holds the letter outlines as path data in a 1600-unit-wide
 reference frame, an exact-area rasterizer (signed-area accumulation, the method font rasterizers
-use), and the whole animation as pure functions of the menu clock (`poseAt`, `lowerInk`).
-`ui_menu.cpp` keeps three rasters on one pixel grid, built for the exact pixel height it draws and
-rebuilt on a window resize, so nothing is ever scaled: the upper line with the fixed ball; "Balls",
-rasterized again at each new scale while it swells and drawn as a strip of quads whose vertex alpha
-is the ripple; and the bouncing ball, drawn once per trail echo and once solid. The palette's text
-ink is the tint. The mark's ink is as wide as the button column. `tests/title_audit.cpp` checks the
-rasters against the design's measurements and the motion against its rules, and can dump the frames
-of a bounce as images.
+use) that takes any affine map, and the whole animation as pure functions of the menu clock
+(`poseAt`, `lowerInk`). `ui_menu.cpp` keeps three rasters on one pixel grid, built for the exact
+pixel height it draws and rebuilt on a window resize, so nothing is ever scaled or turned by the GPU:
+the upper line with the fixed ball; "Balls", rasterized again as its pose moves and drawn as a strip
+of quads whose vertex alpha is the ripple; and the bouncing ball, drawn once per trail echo and once
+solid. The palette's text ink is the tint. The mark's ink is as wide as the button column.
+`tests/title_audit.cpp` checks the rasters against the design's measurements and the motion against
+its rules, and can dump any stretch of the animation as images.
 
-## Platform branches
+## Platforms
 
-The scripts build for desktop Linux. The sources also carry `PLATFORM_ANDROID` branches, written
-against the Raymob template (they include its `raymob.h`); nothing in this repository builds them.
+CMake builds the game and the harnesses on Linux, macOS and Windows with GCC, Clang or MSVC, against
+an installed raylib (5.5 or newer) or one it downloads and builds (6.2, static). The sources are
+portable C++17: the only desktop platform branch is the `_WIN32` choice of the thread-safe
+`localtime` and `gmtime` variants in `game_log.cpp`. Every save and export stream is opened in binary
+mode and `.gitattributes` keeps text as LF (the fixtures untouched), so files are the same bytes on
+every platform. Floating-point contraction is switched off (`-ffp-contract=off`): the engine's
+bit-exact guarantees need an expression to round the same way wherever the compiler inlines it,
+which a fused multiply-add breaks. On Windows the game links for the GUI subsystem, so no console
+opens behind it.
+
+The sources also carry `PLATFORM_ANDROID` branches, written against the Raymob template (they
+include its `raymob.h`); nothing in this repository builds them.
 Under that define the save paths are re-rooted under the app's internal storage
 (`Config::setDataDir`), export and import go through JNI to the Storage Access Framework (calling
 document-picker methods the host activity has to provide), text fields poll the template's soft

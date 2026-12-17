@@ -2,17 +2,18 @@
 
 The working guide for this repository: what it is, how to build and test it, where things live, the
 conventions, and the invariants that bite. The longer material lives in `docs/`:
-`ARCHITECTURE.md` (modules, screens, persistence, themes, sound, platform branches), `PHYSICS.md`
+`ARCHITECTURE.md` (modules, screens, persistence, themes, sound, platforms), `PHYSICS.md`
 (the simulation and its invariants), `paper/not_enough_balls.tex` (the paper: the algorithm and its
-cost, with figures; `latexmk -pdf` in `docs/paper/`), `HISTORY.md` (how it got here and the decisions
-that stand), and `docs/reference/` (the original Python prototype and design notes).
+cost, with figures; `latexmk -pdf` in `docs/paper/`), `HISTORY.md` (the bugs that shaped the physics
+and the decisions that stand), and `docs/reference/` (the original Python prototype and design notes).
 
 ## What this is
 
-A single-player ball-and-brick game in **C++17 on raylib** (builds against the installed raylib), for a portrait touch-style screen (default window 800x1650). It runs
-on desktop Linux; the sources also carry `PLATFORM_ANDROID` branches. It implements the rules of an
-existing mobile game (named once, in `README.md`; call it "the original game" everywhere else) with
-an engine of its own. The player fires a stack of `score` balls from a slingshot at a 7x9 grid of
+A single-player ball-and-brick game in **C++17 on raylib** (5.5 or newer; developed against 6.2),
+for a portrait touch-style screen (default window 800x1650, shrunk in proportion on a smaller
+monitor). It builds and runs on Linux, macOS and Windows; the sources also carry `PLATFORM_ANDROID`
+branches. It implements the rules of an existing mobile game (named in `README.md` and in the paper,
+nowhere else; call it "the original game") with an engine of its own. The player fires a stack of `score` balls from a slingshot at a 7x9 grid of
 numbered blocks; balls fly in straight lines with no gravity, every contact takes one point off a
 block, the board descends a row per volley, and the game ends when a block reaches the bottom row.
 The main menu also opens a History browser with replays, a Customization hub with a Theme Editor,
@@ -24,42 +25,50 @@ touching `physics.*`, `ball.h` or `game.*`.
 
 ## Build, run, test
 
-Run everything from the repo root: assets and `data/` are reached by relative paths.
+CMake (3.24 or newer) is the only build; the same commands work on Linux, macOS and Windows. Run
+everything from the repo root: `assets/`, `data/` and the fixtures are reached by relative paths.
 
 ```sh
-./build.sh                        # desktop build -> ./NotEnoughBalls
-./run.sh                          # rebuild if a source changed, then run
-tests/run_all.sh                  # all raylib-free harnesses + the raylib-boundary syntax check (~2-3 min)
-tests/run_all.sh --ui             # + the screenshot harness (needs raylib and a display; writes ui_smoke_*.png)
+cmake -B build                              # configure once: an installed raylib, else 6.2 is downloaded and built
+cmake --build build --parallel              # the game -> ./NotEnoughBalls; the harnesses -> build/
+ctest --test-dir build                      # every harness, about a second (Visual Studio, Xcode: add -C Release)
+cmake --build build --target screenshots    # the ui_smoke screenshot set -> build/screenshots (needs a display)
 ```
 
-- raylib: `sudo pacman -S raylib`; the build uses `pkg-config`. The build is warning-free at
-  `-Wall -Wextra`; keep it that way.
-- Quick syntax check of the raylib-free set after a core or persistence edit:
-  `g++ -std=c++17 -fsyntax-only -Wall -Wextra -Isrc src/settings.cpp src/export_log.cpp src/game_log.cpp src/theme.cpp src/gameplay.cpp src/game.cpp src/physics.cpp src/app.cpp src/title_mark.cpp`
-- `tests/run_all.sh` builds into `build/` (ignored) and runs: the boundary check, a syntax check of
-  the paper's figure generator (`docs/paper/figdata.cpp`), `physics_audit`
-  (collision unit cases + a trajectory audit of every recorded round), `volley_stats`, `sim_oracle`
-  (the engine must agree **bit for bit** with an independent per-ball simulation, in four stepping
-  modes), `theme_audit` (palette calibration, ramp math, theme JSON, the store, starters), and
-  `title_audit` (the menu title's geometry against its design, and its animation).
-- After **any** change to `physics.*`, `ball.h` or `game.*`: `tests/run_all.sh` must stay clean. The
-  oracle is the arbiter; if it disagrees with the engine, the engine is wrong until proven otherwise.
-- After a palette or chrome change: `tests/run_all.sh --ui` and eyeball the PNGs (20 of the 21 are
-  byte-stable run to run at a given window size, so `cmp` against a saved set works).
+- `CMakeLists.txt` lists every source; add a new file there. The default build type is Release.
+  A raylib built from source needs the X11 and OpenGL development headers on Linux (the README has
+  the package line).
+- The build is warning-free at `-Wall -Wextra` (GCC, Clang) and `/W4` (MSVC); keep it that way. CI
+  (`.github/workflows/ci.yml`) builds everything and runs CTest on Linux, macOS and Windows.
+- The raylib-free modules are the `neb_core` library. It is compiled with `tests/no_raylib/raylib.h`,
+  an `#error`, first on its include path, so every build checks the boundary; after a core or
+  persistence edit, `cmake --build build --target neb_core` is the quick check.
+- CTest runs `physics_audit` (collision unit cases + a trajectory audit of every recorded round),
+  `volley_stats`, `sim_oracle` (the engine must agree **bit for bit** with an independent per-ball
+  simulation, in four stepping modes), `theme_audit` (palette calibration, ramp math, theme JSON, the
+  store, starters) and `title_audit` (the menu title's geometry against its design, and its
+  animation). The paper's figure generator (`docs/paper/figdata.cpp`) is built with them.
+- After **any** change to `physics.*`, `ball.h` or `game.*`: CTest must stay clean. The oracle is
+  the arbiter; if it disagrees with the engine, the engine is wrong until proven otherwise.
+- After a palette or chrome change: the `screenshots` target, and eyeball the PNGs. They are
+  byte-stable run to run at a given window size, so `cmp` against a saved set works, with two
+  exceptions: the FPS overlay's number, and (rarely, on a busy machine) one pixel of the color
+  picker's blended gradient that the GPU rounds one level differently.
 
 ## Repository layout
 
 ```
+CMakeLists.txt  the build: the game, the harnesses, the CTest suite
 src/            all sources, flat (module map below)
-tests/          harnesses + run_all.sh + fixtures/ (recorded games: the regression corpus)
+tests/          harnesses, fixtures/ (recorded games: the regression corpus), no_raylib/ (the boundary stand-in)
 assets/         PNG icons (pure white on alpha), sounds/*.ogg (Kenney CC0), themes/ (the shipped starters)
-docs/           ARCHITECTURE, PHYSICS, HISTORY, reference/, paper/ (not_enough_balls.tex, the built PDF,
-                and figdata.cpp, which regenerates figures/ from the engine and the fixtures)
+docs/           ARCHITECTURE, PHYSICS, HISTORY, images/ (the README's pictures), reference/, paper/
+                (not_enough_balls.tex, the built PDF, and figdata.cpp, which regenerates figures/ from
+                the engine and the fixtures)
+.github/        the CI workflow
 data/           runtime saves (live run, history store, counter, favorites, settings, user themes); not in git
 exports/        exported games/themes and the desktop theme-import drop folder; not in git
-build/          test binaries; not in git
-build.sh run.sh the build (there is no Makefile)
+build/          the CMake build tree (harness binaries, screenshots); not in git
 LICENSE         MIT
 ```
 
@@ -83,7 +92,7 @@ that way; do not re-include them.
 | `settings.h/.cpp` | settings persistence; `SETTINGS_RANGES` is the single source of clamps and slider ranges |
 | `theme.h/.cpp`, `json_util.h`, `theme_rl.h` | themes, the derived palette, ramp math, the theme store and starters; flat-JSON readers; the raylib view of the palette |
 | `renderer.h/.cpp` | all in-grid drawing; raylib-free header |
-| `title_mark.h/.cpp` | the main-menu title: the outlined lettering, its exact-area rasterizer, and the animation (the bounce and its trail, the lower line's swell and ripple) as functions of the menu clock; raylib-free |
+| `title_mark.h/.cpp` | the main-menu title: the outlined lettering, its exact-area rasterizer, and the animation (the bounce and its trail; the lower line's rock, breath, swell and ripple) as functions of the menu clock; raylib-free |
 | `ui.h`, `ui_internal.h` | the public per-screen draw functions and `Assets` (the icon textures and the title's size-keyed rasters); the helpers every page shares (header chrome, toasts, sliders, the confirm modal, the round scrubber, the scroll engine, the preview scene band) |
 | `ui_widgets.cpp` | the definitions of everything `ui_internal.h` declares, plus `loadAssets`/`unloadAssets` |
 | `ui_menu.cpp`, `ui_history.cpp`, `ui_debug.cpp`, `ui_settings.cpp`, `ui_overlays.cpp` | main menu (and the title mark's textures, placement and clock) + Game Over + HUD; History + Replay (and the shared round scrubber); the Debug page; Settings (table-driven rows, `applySettingsSideEffects`); the FPS / engine-stats overlays |
@@ -91,12 +100,16 @@ that way; do not re-include them.
 | `sound.h/.cpp` | cue table, polyphony pools, burst limiter, master-bus soft limiter |
 
 raylib is included only by `main.cpp`, `renderer.cpp`, `sound.cpp` and the eight `ui_*.cpp` files
-(through `ui.h`/`theme_rl.h`). Everything else must compile without it; `tests/run_all.sh` checks.
+(through `ui.h`/`theme_rl.h`). Everything else must compile without it, and the build fails if it
+does not (`neb_core`, above).
 
 ## Conventions
 
 - Functions and variables `camelCase`; types `PascalCase`; file-scope constants `UPPER_SNAKE_CASE`;
   `#pragma once`; spaces, not tabs.
+- Portable C++17 and nothing else: no compiler extensions, no POSIX-only calls, and every file
+  includes the standard headers it uses (libstdc++, libc++ and the MSVC library differ in what one
+  header drags in). File streams are opened in binary mode, so a save is the same bytes everywhere.
 - The name is written "Not Enough Balls"; the binary is `NotEnoughBalls`, files the game writes start
   with `not_enough_balls_`, and project macros and constants start with `NEB_`.
 - **American English everywhere** (color, gray, center, canceled); no helper or explainer text in the UI.
@@ -150,7 +163,7 @@ raylib is included only by `main.cpp`, `renderer.cpp`, `sound.cpp` and the eight
   header chrome. Every selection change in the ramp editor goes through `selectStop`.
 - Icon tints are floored against the panel color (`clearPanel`); add new icon roles through it.
 - The title mark draws 1:1 from rasters built for the exact frame height (`Assets::title`, rebuilt on
-  a resize); never scale them: the lower line is rasterized again at each scale of its swell. The
+  a resize); never scale or turn them: the lower line is rasterized again as its pose moves. The
   whole animation is a pure function of `app.menu.titleClock`, which restarts when the menu reappears
   (`titlePin` holds it for the screenshot harness). Tune the motion in `title_mark.h` and the
   placement at the top of `ui_menu.cpp`; `build/title_audit --dump` shows the result without a display.
