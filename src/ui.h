@@ -7,11 +7,14 @@
 // with main.cpp / renderer.cpp / sound.cpp these are the only raylib includers.
 #include <raylib.h>
 #include "app.h"   // App, Config, Layout
+#include "title_mark.h"   // LowerArt: the title's lower line as loaded from its picture
 
-// The main-menu title mark as textures (white on alpha, like the icons). It has no image file: the
-// menu rasterizes the outlines in title_mark.h at the exact pixel size it draws them, again when a
-// window resize changes that size, and the lower line again whenever its pose has moved.
+// The main-menu title mark as textures (white on alpha, like the icons). The menu rasterizes them at
+// the exact pixel size it draws them, the upper line from the outlines in title_mark.cpp and "Balls"
+// from `art`: again when a window resize changes that size, and the lower line again whenever its
+// pose has moved.
 struct TitleTextures {
+    title::LowerArt art;       // assets/title.png's ink, loaded once by ui::loadAssets (empty: no file)
     int frameH = 0;            // the frame height these were rasterized for (0: not built yet)
     Texture2D upper{};         // the upper line and the fixed first ball
     Texture2D lower{};         // "Balls", updated in place as it rocks, breathes and swells

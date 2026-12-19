@@ -61,7 +61,8 @@ cmake --build build --target screenshots    # the ui_smoke screenshot set -> bui
 CMakeLists.txt  the build: the game, the harnesses, the CTest suite
 src/            all sources, flat (module map below)
 tests/          harnesses, fixtures/ (recorded games: the regression corpus), no_raylib/ (the boundary stand-in)
-assets/         PNG icons (pure white on alpha), sounds/*.ogg (Kenney CC0), themes/ (the shipped starters)
+assets/         PNG icons (pure white on alpha), title.png (the title's "Balls"), sounds/*.ogg (Kenney CC0),
+                themes/ (the shipped starters)
 docs/           ARCHITECTURE, PHYSICS, HISTORY, images/ (the README's pictures), reference/, paper/
                 (not_enough_balls.tex, the built PDF, and figdata.cpp, which regenerates figures/ from
                 the engine and the fixtures)
@@ -92,8 +93,8 @@ that way; do not re-include them.
 | `settings.h/.cpp` | settings persistence; `SETTINGS_RANGES` is the single source of clamps and slider ranges |
 | `theme.h/.cpp`, `json_util.h`, `theme_rl.h` | themes, the derived palette, ramp math, the theme store and starters; flat-JSON readers; the raylib view of the palette |
 | `renderer.h/.cpp` | all in-grid drawing; raylib-free header |
-| `title_mark.h/.cpp` | the main-menu title: the outlined lettering, its exact-area rasterizer, and the animation (the bounce and its trail; the lower line's rock, breath, swell and ripple) as functions of the menu clock; raylib-free |
-| `ui.h`, `ui_internal.h` | the public per-screen draw functions and `Assets` (the icon textures and the title's size-keyed rasters); the helpers every page shares (header chrome, toasts, sliders, the confirm modal, the round scrubber, the scroll engine, the preview scene band) |
+| `title_mark.h/.cpp` | the main-menu title: the upper line's outlines and their exact-area rasterizer, the lower line as a picture's ink filtered to any pose, and the animation (the bounce and its trail; the lower line's rock, breath, swell and ripple) as functions of the menu clock; raylib-free |
+| `ui.h`, `ui_internal.h` | the public per-screen draw functions and `Assets` (the icon textures, the title's picture and its size-keyed rasters); the helpers every page shares (header chrome, toasts, sliders, the confirm modal, the round scrubber, the scroll engine, the preview scene band) |
 | `ui_widgets.cpp` | the definitions of everything `ui_internal.h` declares, plus `loadAssets`/`unloadAssets` |
 | `ui_menu.cpp`, `ui_history.cpp`, `ui_debug.cpp`, `ui_settings.cpp`, `ui_overlays.cpp` | main menu (and the title mark's textures, placement and clock) + Game Over + HUD; History + Replay (and the shared round scrubber); the Debug page; Settings (table-driven rows, `applySettingsSideEffects`); the FPS / engine-stats overlays |
 | `ui_hub.cpp`, `ui_editor.cpp` | the Customization hub; the Theme Editor (`EditorLayout` geometry + press / release / drag / tap handlers) |
@@ -116,7 +117,8 @@ does not (`neb_core`, above).
 - Random numbers only through `Game::rng` (boards) and `Game::particleRng` (cosmetics); never `std::rand`.
 - Every UI color is a palette role (`const RlPalette P = toRl(app.pal)`); the HSV picker's spectrum
   is the only literal. New icon PNGs are pure white on alpha and load through `ui::loadAssets`. The
-  title mark has no image file: it is rasterized from the outlines in `title_mark.cpp`.
+  title mark is "Not Enough" as outlines in `title_mark.cpp` over "Balls" as `assets/title.png`. Only
+  that picture's alpha is used (it is the ink, in any color), so the palette's text ink tints both.
 - Settings are competitively neutral only: no aiming, board or difficulty knobs of any kind.
 - No musical cues; every cue is non-tonal foley plus one UI click.
 - Commit messages describe the why; the harnesses are green at every commit. No co-author or
@@ -163,10 +165,13 @@ does not (`neb_core`, above).
   header chrome. Every selection change in the ramp editor goes through `selectStop`.
 - Icon tints are floored against the panel color (`clearPanel`); add new icon roles through it.
 - The title mark draws 1:1 from rasters built for the exact frame height (`Assets::title`, rebuilt on
-  a resize); never scale or turn them: the lower line is rasterized again as its pose moves. The
-  whole animation is a pure function of `app.menu.titleClock`, which restarts when the menu reappears
-  (`titlePin` holds it for the screenshot harness). Tune the motion in `title_mark.h` and the
-  placement at the top of `ui_menu.cpp`; `build/title_audit --dump` shows the result without a display.
+  a resize); never scale or turn them: the lower line's picture is filtered again as its pose moves.
+  The picture's ink is fitted into the lower line's box (`LOWER_TOP`..`LOWER_BOTTOM`), and
+  `LOWER_BOTTOM` and `FRAME_H` are set for the proportions of `assets/title.png`: change them with it.
+  The whole animation is a pure function of `app.menu.titleClock`, which restarts when the menu
+  reappears (`titlePin` holds it for the screenshot harness). Tune the motion in `title_mark.h` and
+  the placement at the top of `ui_menu.cpp`; `build/title_audit --dump` shows the result without a
+  display (give it the picture's alpha as a PGM with `--art`).
 - Android has no `GetCharPressed`; text fields poll Raymob's soft keyboard (unverified on a device).
 
 **Persistence and data.**

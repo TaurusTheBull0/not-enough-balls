@@ -127,8 +127,8 @@ a desktop window can be sub-millimeter on a phone, and only a device catches tha
 
 ## The title mark
 
-The menu title is two lines of lettering, "Not Enough" over a larger, lighter "Balls", whose ink
-starts and ends on the same edges. The o of "Not" and the o of "Enough" are balls. Every few seconds
+The menu title is two lines, "Not Enough" over a larger, lighter "Balls", whose ink starts and ends
+on the same edges. The o of "Not" and the o of "Enough" are balls. Every few seconds
 the second one bounces: it is thrown up well past the cap line and falls back under constant
 gravity, trailed by copies of itself where it was a moment earlier (under it on the way up, over it
 on the way down, spread in proportion to its speed), and lands with a small rebound. The word "Balls"
@@ -137,16 +137,19 @@ slow sines with periods of their own. On top of that it answers each landing: it
 percent more and eases back, while a dimmer band ripples outward through it from the point under the
 ball.
 
-There is no image file. `title_mark.cpp` holds the letter outlines as path data in a 1600-unit-wide
-reference frame, an exact-area rasterizer (signed-area accumulation, the method font rasterizers
-use) that takes any affine map, and the whole animation as pure functions of the menu clock
-(`poseAt`, `lowerInk`). `ui_menu.cpp` keeps three rasters on one pixel grid, built for the exact
-pixel height it draws and rebuilt on a window resize, so nothing is ever scaled or turned by the GPU:
-the upper line with the fixed ball; "Balls", rasterized again as its pose moves and drawn as a strip
-of quads whose vertex alpha is the ripple; and the bouncing ball, drawn once per trail echo and once
-solid. The palette's text ink is the tint. The mark's ink is as wide as the button column.
-`tests/title_audit.cpp` checks the rasters against the design's measurements and the motion against
-its rules, and can dump any stretch of the animation as images.
+"Not Enough" is lettering: `title_mark.cpp` holds its outlines as path data in a 1600-unit-wide
+reference frame, with an exact-area rasterizer (signed-area accumulation, the method font rasterizers
+use). "Balls" is a picture, `assets/title.png`. Only its alpha is used, as ink coverage: its ink,
+whatever margin surrounds it, is fitted into a box under the upper line, from the same left edge to
+the same right edge, and kept at every halving of its size so that any pose at any window size is a
+four-tap filter away. The whole animation is pure functions of the menu clock (`poseAt`, `lowerInk`).
+`ui_menu.cpp` keeps three rasters on one pixel grid, built for the exact pixel height it draws and
+rebuilt on a window resize, so nothing is ever scaled or turned by the GPU: the upper line with the
+fixed ball; "Balls", filtered again as its pose moves and drawn as a strip of quads whose vertex alpha
+is the ripple; and the bouncing ball, drawn once per trail echo and once solid. The palette's text
+ink is the tint. The mark's ink is as wide as the button column. `tests/title_audit.cpp` checks the
+upper line against the design's measurements, the picture's fit and filter on generated artwork, and
+the motion against its rules, and can dump any stretch of the animation as images.
 
 ## Platforms
 

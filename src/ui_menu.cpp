@@ -2,7 +2,7 @@
 // screen. Each function draws AND handles its own input, self-guarding on app.screen.
 #include "ui_internal.h"
 #include "game.h"       // the live Game's score, volley state and block width
-#include "title_mark.h" // the main-menu title: outlines, their rasterizer, the animation
+#include "title_mark.h" // the main-menu title: its outlines and picture, their rasterizers, the animation
 #include <rlgl.h>        // the title's lower line is a strip of quads with per-vertex ink
 #include <algorithm>
 #include <cmath>
@@ -54,7 +54,7 @@ void drawTitleMark(TitleTextures& t, int frameX, int frameY, int frameH, double 
             if (tex->id != 0) UnloadTexture(*tex);
             *tex = Texture2D{};
         }
-        const title::Raster up = title::rasterizeUpper(frameH), lo = title::rasterizeLower(frameH, 1.0, 0.0);
+        const title::Raster up = title::rasterizeUpper(frameH), lo = title::rasterizeLower(t.art, frameH, 1.0, 0.0);
         const title::Raster ball = title::rasterizeBall(frameH);
         t.upper = rasterTexture(up);  t.upperX = up.x;  t.upperY = up.y;
         t.lower = rasterTexture(lo);  t.lowerX = lo.x;  t.lowerY = lo.y;
@@ -66,13 +66,14 @@ void drawTitleMark(TitleTextures& t, int frameX, int frameY, int frameH, double 
     if (t.upper.id == 0 || t.lower.id == 0 || t.ball.id == 0) return;
     const title::Pose pose = title::poseAt(clock);
 
-    // Exact outlines at each new pose are sharper than turning or stretching the texture. A pose within
-    // a sliver of a pixel of the one the texture holds reuses it, unless it is the designed pose itself.
+    // The picture filtered again at each new pose is sharper than turning or stretching the texture. A
+    // pose within a sliver of a pixel of the one the texture holds reuses it, unless it is the designed
+    // pose itself.
     const double halfInkPx = (title::INK_RIGHT - title::INK_LEFT) * 0.5 * frameH / title::FRAME_H;
     const double moved = halfInkPx * (std::fabs(pose.lowerScale - t.lowerScale) + std::fabs(pose.lowerTilt - t.lowerTilt));
     const bool designed = pose.lowerScale == 1.0 && pose.lowerTilt == 0.0;
     if (moved > TITLE_RERASTER_PX || (moved > 0.0 && designed)) {
-        const title::Raster lo = title::rasterizeLower(frameH, pose.lowerScale, pose.lowerTilt);
+        const title::Raster lo = title::rasterizeLower(t.art, frameH, pose.lowerScale, pose.lowerTilt);
         if (lo.w == t.lower.width && lo.h == t.lower.height) {
             const std::vector<unsigned char> px = grayAlpha(lo);
             UpdateTexture(t.lower, px.data());

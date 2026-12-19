@@ -1,37 +1,46 @@
 #pragma once
-// The main-menu title mark (raylib-free): "Not Enough" over a larger, lighter "Balls", both lines
-// starting and ending on the same ink edges. The o of "Not" and the o of "Enough" are balls. Every
-// few seconds the second one bounces: it leaves a trail of where it just was and lands with a small
-// thump. The word "Balls" is never quite still: it rocks and breathes on two slow sines, and it
-// answers each landing by swelling a little more while a dimmer band ripples outward through it from
-// under the ball.
+// The main-menu title mark (raylib-free): "Not Enough" over a larger "Balls", both lines starting and
+// ending on the same ink edges. "Not Enough" is lettering kept here as outlines, and its two o's are
+// balls. "Balls" is a picture, assets/title.png, fitted under it. Every few seconds the second ball
+// bounces: it leaves a trail of where it just was and lands with a small thump. The word "Balls" is
+// never quite still: it rocks and breathes on two slow sines, and it answers each landing by swelling
+// a little more while a dimmer band ripples outward through it from under the ball.
 //
 // All geometry is in the mark's reference frame: FRAME_W x FRAME_H design units, origin top-left,
 // y down, clear space included. A frame drawn `frameH` pixels tall scales every length by
 // frameH / FRAME_H.
 //
-// The rasterize* functions turn the outlines into 8-bit coverage at an exact pixel size; the ui layer
-// uploads them as white-on-alpha textures, so the palette ink is a tint, as with the icons. poseAt
-// and lowerInk are the whole animation as pure functions of the menu clock. tests/title_audit.cpp
-// pins the geometry and the motion.
+// The rasterize* functions produce 8-bit coverage at an exact pixel size, from the outlines and from
+// the picture; the ui layer uploads them as white-on-alpha textures, so the palette ink is a tint, as
+// with the icons. poseAt and lowerInk are the whole animation as pure functions of the menu clock.
+// tests/title_audit.cpp pins the geometry and the motion.
+#include <cstddef>
 #include <vector>
 
 namespace title {
 
-// ── geometry: one typesetting of the mark; these numbers and the outlines in title_mark.cpp go together ──
+// ── the upper line: one typesetting; these numbers and the outlines in title_mark.cpp go together ──
 inline constexpr double FRAME_W = 1600.0;
-inline constexpr double FRAME_H = 980.0;        // @geometry
 inline constexpr double INK_LEFT  = 39.192;     // @geometry  both lines start on this edge ...
 inline constexpr double INK_RIGHT = 1560.808;   // @geometry  ... and finish on this one
 inline constexpr double UPPER_TOP    = 39.297;  // @geometry  the upper line: its highest ink ...
 inline constexpr double UPPER_BOTTOM = 320.916; // @geometry  ... and its lowest (the g)
-inline constexpr double LOWER_TOP    = 353.265; // @geometry  "Balls": its highest ink ...
-inline constexpr double LOWER_BOTTOM = 940.703; // @geometry  ... and its lowest
 inline constexpr double BALL_RADIUS = 78.071;   // @geometry
 inline constexpr double BALL1_X = 307.663;      // @geometry  the o of "Not": fixed
 inline constexpr double BALL2_X = 997.779;      // @geometry  the o of "Enough": the one that bounces
 inline constexpr double BALL_REST_Y = 184.159;  // @geometry  both centers at rest
 inline constexpr double CAP_LINE_LIFT = 50.464; // @geometry  the lift that puts the ball's top on the cap line
+
+// ── the lower line's box ─────────────────────────────────────────────────────────────────────────
+// The picture's ink (its non-transparent part, whatever empty margin surrounds it) is fitted into
+// INK_LEFT..INK_RIGHT x LOWER_TOP..LOWER_BOTTOM: from edge to edge, with its top on LOWER_TOP, or
+// smaller and centered if that would make it taller than the box. LOWER_BOTTOM and FRAME_H are set
+// for assets/title.png, whose ink is 1299.3 x 416.6 pixels: change them with the picture's proportions.
+// (The picture is the word set in Anta, Copyright 2019 The Anta Project Authors, SIL Open Font
+// License 1.1.)
+inline constexpr double LOWER_TOP    = 353.265; // a clear gap under the g of "Enough"
+inline constexpr double LOWER_BOTTOM = 841.2;   // where the ink of assets/title.png ends
+inline constexpr double FRAME_H      = 881.0;   // LOWER_BOTTOM plus the clear space the top has
 
 // ── the bounce (seconds; heights as fractions of HOP_LIFT) ──────────────────────────────────────
 inline constexpr double HOP_LIFT        = 136.0;  // rest to apex, in design units: well past the cap line
@@ -71,12 +80,29 @@ struct Raster {
     std::vector<unsigned char> a;
 };
 
+// The lower line's artwork, prepared once from a picture's coverage: its ink at the picture's own
+// size and at every halving, so a pose at any frame size is a short filter away.
+struct LowerArt {
+    // `w` x `h` pixels stored inside a border of one empty pixel, (w + 2) x (h + 2) bytes in all, so
+    // that a filter can read past any edge.
+    struct Level {
+        int w = 0, h = 0;
+        std::vector<unsigned char> a;
+        unsigned char at(int x, int y) const { return a[static_cast<size_t>(y + 1) * static_cast<size_t>(w + 2) + static_cast<size_t>(x + 1)]; }
+    };
+    std::vector<Level> levels;                             // levels[0] is the ink's pixel box; empty: no artwork
+    double left = 0.0, right = 0.0, top = 0.0, bottom = 0.0;   // the ink's sub-pixel extent inside levels[0]
+};
+// `coverage` is `w` x `h` bytes, row-major, 0 = empty and 255 = ink: the alpha channel of the picture.
+LowerArt prepareLower(const unsigned char* coverage, int w, int h);
+
 // The upper line (N t E n u g h) and the fixed first ball, for a frame `frameH` pixels tall.
 Raster rasterizeUpper(int frameH);
-// "Balls", scaled by `scale` and turned by `tilt` radians (positive lowers its right end) about the
-// lower line's center. For a given frameH the raster's rectangle is the same for every pose the
-// animation can reach, so one texture can be updated in place.
-Raster rasterizeLower(int frameH, double scale, double tilt);
+// "Balls": the artwork fitted into the lower line's box, then scaled by `scale` and turned by `tilt`
+// radians (positive lowers its right end) about the box's center. For a given frameH the raster's
+// rectangle is the same for every pose the animation can reach, so one texture can be updated in
+// place. Without artwork the raster is empty.
+Raster rasterizeLower(const LowerArt& art, int frameH, double scale, double tilt);
 // The bouncing ball alone, at rest, on the frame's pixel grid, with a one-pixel clear border so it
 // can be drawn at a fractional height.
 Raster rasterizeBall(int frameH);

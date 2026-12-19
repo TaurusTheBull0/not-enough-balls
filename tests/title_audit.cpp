@@ -1,23 +1,27 @@
 // Title-mark harness (raylib-free). Pins src/title_mark.* against the design it was drawn from:
 //   (a) the rasterizer measures areas exactly (a disc comes out as pi r^2),
-//   (b) both lines of the mark start and finish on the same ink edges, the highest and lowest ink
-//       are where the design puts them, and the g never touches "Balls",
+//   (b) the upper line starts and finishes on the design's ink edges, its highest and lowest ink are
+//       where the design puts them, and the g stays clear of the lower line's box,
 //   (c) the gaps and counters of the letters are open and their strokes are solid (contours cut holes),
-//   (d) the bouncing ball's raster sits on the frame's pixel grid at its rest position, and the
-//       lower line's raster keeps one rectangle while the word rocks, breathes and swells inside it,
+//   (d) the lower line: a picture's ink is found to a fraction of a pixel whatever margin it has, it
+//       is fitted into the box from edge to edge (or smaller, if it is taller than the box), at any
+//       frame size, and its raster keeps one rectangle while the word rocks, breathes and swells,
 //   (e) the bounce: at rest between bounces, a throw to the apex and back, a small thump on landing,
 //   (f) the trail: under the ball on the way up, over it on the way down, spread with its speed,
-//   (g) the lower line: a rock and a breath on their own periods, and on top of them the landing's
-//       swell and ripple, which both die out.
+//   (g) the lower line's motion: a rock and a breath on their own periods, and on top of them the
+//       landing's swell and ripple, which both die out.
+// The harness cannot read a PNG, so (d) runs on artwork it generates.
 //
 //   build/title_audit                       run the checks (exit code 0 = clean)
-//   build/title_audit --dump DIR [HEIGHT [FPS [START [SECONDS]]]]
+//   build/title_audit [--art FILE.pgm] --dump DIR [HEIGHT [FPS [START [SECONDS]]]]
 //                                           also write DIR/title_rest.pgm (the clock at 0) and one
 //                                           title_NNN.pgm per frame, to look at the animation without a
 //                                           display: white ink on black, HEIGHT px tall (default 268),
 //                                           FPS frames a second (default 60), from clock START (default:
 //                                           the first launch) for SECONDS (default: until the landing's
-//                                           swell and ripple are over)
+//                                           swell and ripple are over). FILE.pgm is the lower line's
+//                                           picture as a binary PGM of its alpha channel (white = ink);
+//                                           without it the frames show the upper line and the ball only.
 #include "title_mark.h"
 #include <algorithm>
 #include <cmath>
@@ -75,13 +79,66 @@ double area(const title::Raster& r) {
     return sum / 255.0;
 }
 
+// An edge of the ink along a row or a column, in frame pixels: the coverage summed outward from a
+// pixel well inside the ink (`inside`, a frame coordinate) toward the low or the high end. A filter
+// spreads an edge over a few pixels but keeps their sum, so this finds it to a small fraction of one.
+double areaEdge(const title::Raster& r, bool alongX, int line, int inside, bool lowSide) {
+    const int n = alongX ? r.w : r.h, origin = alongX ? r.x : r.y;
+    auto v = [&](int i) { return (alongX ? at(r, origin + i, line) : at(r, line, origin + i)) / 255.0; };
+    const int k = std::clamp(inside - origin, 0, n - 1);
+    double sum = 0.0;
+    if (lowSide) { for (int i = k; i >= 0; --i) sum += v(i); return origin + k + 1 - sum; }
+    for (int i = k; i < n; ++i) sum += v(i);
+    return origin + k + sum;
+}
+
+// Generated artwork: a `canvasW` x `canvasH` picture whose ink is five solid bars, the first starting
+// at (inkX, inkY) and the last ending at inkX + inkW, all inkH tall. `leftEdge` and `rightEdge` are
+// the coverage of the outermost pixel columns (255 = a hard edge).
+std::vector<unsigned char> bars(int canvasW, int canvasH, int inkX, int inkY, int inkW, int inkH,
+                                unsigned char leftEdge = 255, unsigned char rightEdge = 255) {
+    std::vector<unsigned char> px(static_cast<size_t>(canvasW) * static_cast<size_t>(canvasH), 0);
+    for (int y = inkY; y < inkY + inkH; ++y)
+        for (int x = inkX; x < inkX + inkW; ++x) {
+            const int ninth = (x - inkX) * 9 / inkW;        // bar, gap, bar, gap, ...
+            unsigned char v = (ninth % 2 == 0) ? 255 : 0;
+            if (x == inkX) v = leftEdge;
+            if (x == inkX + inkW - 1) v = rightEdge;
+            px[static_cast<size_t>(y) * static_cast<size_t>(canvasW) + static_cast<size_t>(x)] = v;
+        }
+    return px;
+}
+
+// A binary PGM (P5, maxval 255) as coverage. Empty on any error.
+std::vector<unsigned char> readPgm(const std::string& path, int& w, int& h) {
+    std::ifstream f(path, std::ios::binary);
+    std::string magic;
+    int maxval = 0;
+    w = h = 0;
+    auto next = [&](int& out) {                              // a number, past blanks and # comments
+        for (;;) {
+            const int c = f.peek();
+            if (c == '#') { std::string skip; std::getline(f, skip); }
+            else if (c == ' ' || c == '\t' || c == '\n' || c == '\r') f.get();
+            else break;
+        }
+        return static_cast<bool>(f >> out);
+    };
+    if (!(f >> magic) || magic != "P5" || !next(w) || !next(h) || !next(maxval) || maxval != 255 || w <= 0 || h <= 0) { w = h = 0; return {}; }
+    f.get();                                                 // the single blank after the header
+    std::vector<unsigned char> px(static_cast<size_t>(w) * static_cast<size_t>(h));
+    f.read(reinterpret_cast<char*>(px.data()), static_cast<std::streamsize>(px.size()));
+    if (static_cast<size_t>(f.gcount()) != px.size()) { w = h = 0; return {}; }
+    return px;
+}
+
 // The frame as the menu draws it (ink = white, source-over): the upper line, the lower line at the
 // pose's scale with the ripple's ink, the trail from its oldest echo to its newest, then the ball.
 // The ball raster is sampled linearly in y, as the GPU does at a fractional height. The picture is the
 // frame plus the rows above it that the ball reaches at its apex: `h` rows of `w` pixels.
-std::vector<unsigned char> compose(int frameH, const title::Pose& pose, int& w, int& h) {
+std::vector<unsigned char> compose(const title::LowerArt& art, int frameH, const title::Pose& pose, int& w, int& h) {
     const title::Raster upper = title::rasterizeUpper(frameH);
-    const title::Raster lower = title::rasterizeLower(frameH, pose.lowerScale, pose.lowerTilt);
+    const title::Raster lower = title::rasterizeLower(art, frameH, pose.lowerScale, pose.lowerTilt);
     const title::Raster ball = title::rasterizeBall(frameH);
     w = upper.w;
     const double unitsPerPx = title::FRAME_H / frameH;
@@ -152,18 +209,17 @@ int main(int argc, char** argv) {
     // (b) the design's measurements, at 1:1 (one pixel per design unit)
     {
         const int H = static_cast<int>(FRAME_H);
-        const Raster up = rasterizeUpper(H), lo = rasterizeLower(H, 1.0, 0.0);
+        const Raster up = rasterizeUpper(H);
+        check(FRAME_H == H, "the frame is a whole number of design units tall, so 1:1 is exact");
         check(up.x == 0 && up.y == 0 && up.w == static_cast<int>(FRAME_W), "1:1 upper raster spans the frame's width");
-        const Extent u = inkExtent(up), l = inkExtent(lo);
+        const Extent u = inkExtent(up);
         checkNear(u.left,  INK_LEFT,  0.15, "upper line: left ink edge");
         checkNear(u.right, INK_RIGHT, 0.15, "upper line: right ink edge");
-        checkNear(l.left,  INK_LEFT,  0.15, "lower line: left ink edge");
-        checkNear(l.right, INK_RIGHT, 0.15, "lower line: right ink edge");
         checkNear(u.top,    UPPER_TOP, 0.15, "highest ink of the upper line");
         checkNear(u.bottom, UPPER_BOTTOM, 0.15, "lowest point of the g");
-        checkNear(l.top,    LOWER_TOP, 0.15, "highest ink of the lower line");
-        checkNear(l.bottom, LOWER_BOTTOM, 0.15, "lowest ink of the lower line");
-        check(u.bottom < l.top - 20.0, "clear gap between the g and Balls");
+        check(u.bottom < LOWER_TOP - 20.0, "clear gap between the g and the lower line's box");
+        check(LOWER_BOTTOM > LOWER_TOP && LOWER_BOTTOM < FRAME_H, "the lower line's box is inside the frame");
+        checkNear(FRAME_H - LOWER_BOTTOM, UPPER_TOP, 1.0, "as much clear space under the box as over the upper line");
         checkNear(INK_LEFT, FRAME_W - INK_RIGHT, 1e-6, "the ink is centered in the frame");
         // the first ball: solid, round, sitting on the baseline like an o
         const int bx = static_cast<int>(BALL1_X), by = static_cast<int>(BALL_REST_Y);
@@ -205,29 +261,11 @@ int main(int argc, char** argv) {
         { 1455, 150, true, 'h' },
         { 1492, 150, false, 'h' },
         { 1449, 205, true, 'h' },
-        { 1491, 205, false, 'h' },
-        { 68, 531, true, 'B' },
-        { 225, 531, false, 'B' },
-        { 190, 665, true, 'B' },
-        { 68, 800, true, 'B' },
-        { 228, 800, false, 'B' },
-        { 798, 632, true, 'a' },
-        { 680, 735, true, 'a' },
-        { 536, 838, true, 'a' },
-        { 664, 838, false, 'a' },
-        { 970, 499, true, 'l' },
-        { 970, 644, true, 'l' },
-        { 970, 789, true, 'l' },
-        { 1140, 499, true, 'l' },
-        { 1140, 644, true, 'l' },
-        { 1140, 789, true, 'l' },
-        { 1298, 632, true, 's' },
-        { 1421, 735, true, 's' },
-        { 1534, 838, true, 's' },        // @end points
+        { 1491, 205, false, 'h' },        // @end points
         };
         int wrong = 0;
         for (const Sample& p : SAMPLES) {
-            const unsigned char v = std::max(at(up, p.x, p.y), at(lo, p.x, p.y));
+            const unsigned char v = at(up, p.x, p.y);
             if (v != (p.solid ? 255 : 0)) {
                 ++wrong;
                 std::printf("  %c at (%d, %d): coverage %d, expected %s\n", p.letter, p.x, p.y, v, p.solid ? "solid" : "open");
@@ -236,35 +274,94 @@ int main(int argc, char** argv) {
         check(wrong == 0 && sizeof(SAMPLES) / sizeof(SAMPLES[0]) >= 30, "strokes are solid and gaps are open in every letter");
     }
 
-    // (d) the lower line moves inside one rectangle; at a menu size the ink is as wide as designed
+    // (d) the lower line, on generated artwork
     {
+        const double boxW = INK_RIGHT - INK_LEFT, boxH = LOWER_BOTTOM - LOWER_TOP;
         const double maxScale = (1.0 + BREATH_AMOUNT) * (1.0 + SWELL_AMOUNT), maxTilt = SWAY_DEGREES * 3.14159265358979323846 / 180.0;
-        const Raster rest = rasterizeLower(268, 1.0, 0.0), grown = rasterizeLower(268, maxScale, 0.0);
-        const Extent a = inkExtent(rest), b = inkExtent(grown);
-        const double inkW = (INK_RIGHT - INK_LEFT) * 268.0 / FRAME_H;
-        checkNear(a.right - a.left, inkW, 0.1, "lower ink width at rest");
-        checkNear(b.right - b.left, inkW * maxScale, 0.1, "lower ink width at its largest");
-        checkNear((a.left + a.right) / 2.0, (b.left + b.right) / 2.0, 0.05, "the scale is centered");
-        bool sameRect = true, clear = true;
-        for (double tilt : { -maxTilt, 0.0, maxTilt }) {
-            const Raster r = rasterizeLower(268, maxScale, tilt);
-            sameRect = sameRect && r.x == rest.x && r.y == rest.y && r.w == rest.w && r.h == rest.h;
-            for (int x = 0; x < r.w; ++x) clear = clear && at(r, r.x + x, r.y) == 0 && at(r, r.x + x, r.y + r.h - 1) == 0;
-            for (int y = 0; y < r.h; ++y) clear = clear && at(r, r.x, r.y + y) == 0 && at(r, r.x + r.w - 1, r.y + y) == 0;
+
+        // the ink is found to a fraction of a pixel, and the picture's margins do not matter (the wide
+        // artwork is five times as wide as tall, wider than any box a real picture's proportions give)
+        const std::vector<unsigned char> tight = bars(600, 120, 0, 0, 600, 120), roomy = bars(900, 420, 170, 90, 600, 120);
+        const LowerArt wide = prepareLower(tight.data(), 600, 120), wide2 = prepareLower(roomy.data(), 900, 420);
+        check(!wide.levels.empty() && wide.levels[0].w == 600 && wide.levels[0].h == 120, "the artwork is the ink's pixel box");
+        check(wide.left == 0.0 && wide.right == 600.0 && wide.top == 0.0 && wide.bottom == 120.0, "hard edges: the ink is the whole box");
+        check(wide2.levels.size() == wide.levels.size() && wide2.levels[0].a == wide.levels[0].a && wide2.left == wide.left &&
+              wide2.right == wide.right && wide2.top == wide.top && wide2.bottom == wide.bottom, "an empty margin changes nothing");
+        const std::vector<unsigned char> softPx = bars(700, 300, 50, 50, 600, 120, 51, 204);
+        const LowerArt soft = prepareLower(softPx.data(), 700, 300);
+        checkNear(soft.left, 1.0 - 51.0 / 255.0, 1e-12, "a partly covered left column counts by its coverage");
+        checkNear(soft.right, 599.0 + 204.0 / 255.0, 1e-12, "and so does the right one");
+        check(wide.levels.size() >= 4 && wide.levels[1].w == 300 && wide.levels[1].h == 60 && wide.levels[1].at(0, 0) == 255 &&
+              wide.levels[0].a.size() == 602u * 122u && wide.levels[0].a[0] == 0, "each level halves the one before, inside an empty border");
+        const std::vector<unsigned char> blank(64 * 64, 0);
+        const LowerArt none = prepareLower(blank.data(), 64, 64);
+        check(none.levels.empty() && prepareLower(nullptr, 0, 0).levels.empty(), "an empty picture is no artwork");
+
+        // the fit: from edge to edge of the box with the top on LOWER_TOP, at a menu size, at 1:1, and
+        // from a picture large enough to need its halved levels
+        const std::vector<unsigned char> bigPx = bars(2500, 900, 40, 30, 2400, 480);
+        const LowerArt big = prepareLower(bigPx.data(), 2500, 900);
+        struct Fit { const LowerArt* art; double inkW, inkH; int frameH; const char* what; };
+        const Fit fits[] = { { &wide, 600.0, 120.0, 268, "at a menu size" }, { &wide, 600.0, 120.0, static_cast<int>(FRAME_H), "at 1:1" },
+                             { &big, 2400.0, 480.0, 268, "from a large picture" }, { &big, 2400.0, 480.0, 96, "from a large picture, drawn small" } };
+        for (const Fit& f : fits) {
+            const double s = f.frameH / FRAME_H, unit = boxW / f.inkW;
+            const Raster r = rasterizeLower(*f.art, f.frameH, 1.0, 0.0);
+            // a row through the middle of the bars, and the columns through the first and the last bar
+            const int midY = static_cast<int>((LOWER_TOP + unit * f.inkH / 2.0) * s);
+            const int firstBar = static_cast<int>((INK_LEFT + unit * f.inkW / 18.0) * s), lastBar = static_cast<int>((INK_RIGHT - unit * f.inkW / 18.0) * s);
+            const double tol = 0.08;   // of a raster pixel
+            checkNear(areaEdge(r, true, midY, firstBar, true),  INK_LEFT * s,  tol, f.what);
+            checkNear(areaEdge(r, true, midY, lastBar, false),  INK_RIGHT * s, tol, f.what);
+            checkNear(areaEdge(r, false, firstBar, midY, true),  LOWER_TOP * s, tol, f.what);
+            checkNear(areaEdge(r, false, firstBar, midY, false), (LOWER_TOP + unit * f.inkH) * s, tol, f.what);
+            checkNear(area(r), 5.0 / 9.0 * f.inkW * f.inkH * unit * unit * s * s, 0.01 * f.inkW * f.inkH * unit * unit * s * s, "the fit keeps the ink's area");
         }
-        check(sameRect, "lower raster keeps its rectangle in every pose");
+        check(boxW / 600.0 * 120.0 < boxH, "the generated artwork is wider than the box, like the real one");
+        // a picture taller than the box is fitted to its height instead, and centered
+        const std::vector<unsigned char> tallPx = bars(300, 300, 20, 20, 250, 250);
+        const LowerArt tall = prepareLower(tallPx.data(), 300, 300);
+        {
+            const double s = 268.0 / FRAME_H, unit = boxH / 250.0, cx = (INK_LEFT + INK_RIGHT) / 2.0;
+            const Raster r = rasterizeLower(tall, 268, 1.0, 0.0);
+            const int midY = static_cast<int>((LOWER_TOP + boxH / 2.0) * s);
+            const int firstBar = static_cast<int>((cx - unit * 125.0 + unit * 250.0 / 18.0) * s), lastBar = static_cast<int>((cx + unit * 125.0 - unit * 250.0 / 18.0) * s);
+            checkNear(areaEdge(r, true, midY, firstBar, true),  (cx - unit * 125.0) * s, 0.08, "a tall picture is centered: left edge");
+            checkNear(areaEdge(r, true, midY, lastBar, false),  (cx + unit * 125.0) * s, 0.08, "a tall picture is centered: right edge");
+            checkNear(areaEdge(r, false, firstBar, midY, true),  LOWER_TOP * s, 0.08, "a tall picture starts on the box's top");
+            checkNear(areaEdge(r, false, firstBar, midY, false), LOWER_BOTTOM * s, 0.08, "a tall picture ends on the box's bottom");
+        }
+
+        // the pose: one rectangle for all of them, the scale about the center, the tilt's direction
+        const Raster rest = rasterizeLower(wide, 268, 1.0, 0.0), grown = rasterizeLower(wide, 268, maxScale, 0.0);
+        const double s = 268.0 / FRAME_H, unit = boxW / 600.0;
+        const int midY = static_cast<int>((LOWER_TOP + unit * 60.0) * s);
+        const int leftBar = static_cast<int>((INK_LEFT + unit * 600.0 / 18.0) * s), rightBar = static_cast<int>((INK_RIGHT - unit * 600.0 / 18.0) * s);
+        const double l0 = areaEdge(rest, true, midY, leftBar, true), r0 = areaEdge(rest, true, midY, rightBar, false);
+        const double l1 = areaEdge(grown, true, midY, leftBar, true), r1 = areaEdge(grown, true, midY, rightBar, false);
+        checkNear(r0 - l0, boxW * s, 0.1, "lower ink width at rest");
+        checkNear(r1 - l1, boxW * s * maxScale, 0.1, "lower ink width at its largest");
+        checkNear((l0 + r0) / 2.0, (l1 + r1) / 2.0, 0.05, "the scale is centered");
+        bool sameRect = true, clear = true;
+        for (const LowerArt* art : { &wide, &tall, &none })
+            for (double tilt : { -maxTilt, 0.0, maxTilt }) {
+                const Raster r = rasterizeLower(*art, 268, maxScale, tilt);
+                sameRect = sameRect && r.x == rest.x && r.y == rest.y && r.w == rest.w && r.h == rest.h;
+                for (int x = 0; x < r.w; ++x) clear = clear && at(r, r.x + x, r.y) == 0 && at(r, r.x + x, r.y + r.h - 1) == 0;
+                for (int y = 0; y < r.h; ++y) clear = clear && at(r, r.x, r.y + y) == 0 && at(r, r.x + r.w - 1, r.y + y) == 0;
+            }
+        check(sameRect, "lower raster keeps its rectangle in every pose, with any artwork or none");
         check(clear, "the largest, most tilted pose stays inside the lower raster");
-        // a positive tilt lowers the right end and raises the left one, by the same amount
-        const Raster tipped = rasterizeLower(268, 1.0, maxTilt);
-        const int midX = tipped.x + tipped.w / 2;
-        auto lowestInk = [&](const Raster& r, int fx0, int fx1) {
-            for (int fy = r.y + r.h - 1; fy >= r.y; --fy)
-                for (int fx = fx0; fx < fx1; ++fx) if (at(r, fx, fy) != 0) return fy;
-            return r.y;
-        };
-        check(lowestInk(tipped, midX, tipped.x + tipped.w) > lowestInk(rest, midX, rest.x + rest.w), "a positive tilt lowers the right end");
+        check(area(rasterizeLower(none, 268, 1.0, 0.0)) == 0.0, "no artwork, no ink");
+        // a positive tilt lowers the right end and raises the left one
+        const Raster tipped = rasterizeLower(wide, 268, 1.0, maxTilt);
+        const double centerX = (INK_LEFT + INK_RIGHT) / 2.0 * s;
+        auto drop = [&](int column) { return std::tan(maxTilt) * (column + 0.5 - centerX); };   // of the bar's lower edge on that column
+        checkNear(areaEdge(tipped, false, rightBar, midY, false) - areaEdge(rest, false, rightBar, midY, false), drop(rightBar), 0.08, "a positive tilt lowers the right end");
+        checkNear(areaEdge(tipped, false, leftBar, midY, false) - areaEdge(rest, false, leftBar, midY, false), drop(leftBar), 0.08, "and raises the left one as much");
+        check(drop(rightBar) > 1.0 && drop(leftBar) < -1.0, "the rock moves the ends by more than a pixel at a menu size");
         const Extent u = inkExtent(rasterizeUpper(268));
-        checkNear(u.right - u.left, inkW, 0.1, "upper ink width at a menu size");
+        checkNear(u.right - u.left, boxW * s, 0.1, "upper ink width at a menu size");
     }
 
     // (e) the bounce
@@ -372,6 +469,15 @@ int main(int argc, char** argv) {
         check(lowerInk(late, BALL2_X - RIPPLE_SPEED * 0.40) < 1.0, "the left front is still traveling");
     }
 
+    LowerArt dumpArt;
+    if (argc >= 3 && std::strcmp(argv[1], "--art") == 0) {
+        int aw = 0, ah = 0;
+        const std::vector<unsigned char> px = readPgm(argv[2], aw, ah);
+        dumpArt = prepareLower(px.data(), aw, ah);
+        if (dumpArt.levels.empty()) { std::printf("FAIL: %s is not a binary PGM with ink in it\n", argv[2]); ++failures; }
+        argv += 2;
+        argc -= 2;
+    }
     if (argc >= 3 && std::strcmp(argv[1], "--dump") == 0) {
         const std::string dir = argv[2];
         const int frameH = argc >= 4 ? std::max(24, std::atoi(argv[3])) : 268;
@@ -379,7 +485,7 @@ int main(int argc, char** argv) {
         int w = 0, h = 0;
         bool ok = true;
         auto frame = [&](const std::string& name, double clock) {
-            const std::vector<unsigned char> px = compose(frameH, poseAt(clock), w, h);   // sets w and h
+            const std::vector<unsigned char> px = compose(dumpArt, frameH, poseAt(clock), w, h);   // sets w and h
             ok = writePgm(dir + name, px, w, h) && ok;
         };
         frame("/title_rest.pgm", 0.0);

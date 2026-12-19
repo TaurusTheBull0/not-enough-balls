@@ -55,6 +55,20 @@ Texture2D loadIconTexture(const char* path) {
     SetTextureFilter(t, t.mipmaps > 1 ? TEXTURE_FILTER_TRILINEAR : TEXTURE_FILTER_BILINEAR);
     return t;
 }
+
+// The title's lower line. The picture's alpha is its ink; its color is ignored, because the palette's
+// text ink is the tint. A missing file leaves the artwork empty and the title without that line.
+title::LowerArt loadTitleArt(const char* path) {
+    Image img = LoadImage(path);
+    if (img.data == nullptr) return {};
+    ImageFormat(&img, PIXELFORMAT_UNCOMPRESSED_GRAY_ALPHA);   // two bytes a pixel: gray, alpha
+    const unsigned char* px = static_cast<const unsigned char*>(img.data);
+    std::vector<unsigned char> coverage(static_cast<size_t>(img.width) * static_cast<size_t>(img.height));
+    for (size_t i = 0; i < coverage.size(); ++i) coverage[i] = px[2 * i + 1];
+    title::LowerArt art = title::prepareLower(coverage.data(), img.width, img.height);
+    UnloadImage(img);
+    return art;
+}
 } // namespace
 
 void loadAssets(Assets& a) {
@@ -74,6 +88,7 @@ void loadAssets(Assets& a) {
     a.copy       = loadIconTexture("assets/copy.png");
     a.save       = loadIconTexture("assets/save.png");
     a.reset      = loadIconTexture("assets/reset.png");
+    a.title.art  = loadTitleArt("assets/title.png");
 }
 
 void unloadAssets(Assets& a) {
