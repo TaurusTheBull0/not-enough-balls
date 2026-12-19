@@ -7,5 +7,6 @@ tests/fixtures/*.json -text
 # Never text.
 *.png binary
 *.gif binary
+*.webp binary
 *.ogg binary
 *.pdf binary
